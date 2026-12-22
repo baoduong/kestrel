@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "extensions": {
+    "git": {
+      "version": "1.0.11",
+      "source": "local",
+      "manifest_hash": "sha256:0595da122cd95c9947ad2f35adc02e7d26b0871f4af4f672441b7ccc6742b092",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "opencode": [
+          "speckit.git.feature",
+          "speckit.git.validate",
+          "speckit.git.remote",
+          "speckit.git.initialize",
+          "speckit.git.commit"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-22T01:23:04.789732+00:00"
+    },
+    "agent-context": {
+      "version": "1.0.3",
+      "source": "local",
+      "manifest_hash": "sha256:790fe14ee139490b46d25ebdc37964b9e620e88c65d92ba21e6bdf5274ea7a81",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "opencode": [
+          "speckit.agent-context.update"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-22T01:23:11.210805+00:00"
+    },
+    "assess": {
+      "version": "1.0.3",
+      "source": "local",
+      "manifest_hash": "sha256:befbb949a0d930de49512dfc0319adb10be6573360dec1d6144dffb95b968231",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "opencode": [
+          "speckit.assess.intake",
+          "speckit.assess.research",
+          "speckit.assess.define",
+          "speckit.assess.shape",
+          "speckit.assess.decide"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-22T01:23:20.195193+00:00"
+    }
+  }
+}
