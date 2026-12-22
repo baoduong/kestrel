@@ -128,6 +128,8 @@ pub fn remove(extension_id: &str, key: &str) -> Result<(), KeychainError> {
 pub fn remove_all(extension_id: &str) -> Result<(), KeychainError> {
     use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType};
 
+    const MOST_SECRETS_AN_EXTENSION_PLAUSIBLY_STORES: usize = 256;
+
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C-unwind" {
         static kSecClass: &'static CFString;
@@ -152,12 +154,24 @@ pub fn remove_all(extension_id: &str) -> Result<(), KeychainError> {
         &[generic.as_ref() as &CFType, service.as_ref() as &CFType],
     );
 
-    // SAFETY: the query outlives the call and names only a class and a
-    // service, so the delete is scoped to this extension's own items.
-    match unsafe { SecItemDelete(query.as_opaque()) } {
-        0 | ERR_SEC_ITEM_NOT_FOUND => Ok(()),
-        status => Err(KeychainError::Refused(format!("OSStatus {status}"))),
+    // Measured 2026-12-22: SecItemDelete removes ONE matching item per call
+    // on macOS, and kSecMatchLimitAll does not change that — a service
+    // holding two keys lost one and kept the other. So it is called until
+    // nothing matches. Bounded, because a call that kept reporting success
+    // without deleting anything would otherwise spin forever.
+    for _ in 0..MOST_SECRETS_AN_EXTENSION_PLAUSIBLY_STORES {
+        // SAFETY: the query outlives the call and names only a class and a
+        // service, so each delete is scoped to this extension's own items.
+        match unsafe { SecItemDelete(query.as_opaque()) } {
+            0 => (),
+            ERR_SEC_ITEM_NOT_FOUND => return Ok(()),
+            status => return Err(KeychainError::Refused(format!("OSStatus {status}"))),
+        }
     }
+
+    Err(KeychainError::Refused(
+        "the keychain kept reporting items to delete for this service".to_owned(),
+    ))
 }
 
 /// `errSecItemNotFound` from Security.framework.

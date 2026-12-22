@@ -821,6 +821,37 @@ measurement, and it is recorded as reasoning.
 
 ---
 
+## D-22: `SecItemDelete` removes one item per call — **measured 2026-12-22**
+
+Uninstalling an extension promises that nothing is left behind, including its stored credentials.
+An extension's preference keys change across versions, so the only reliable sweep is by service,
+which `security-framework` cannot express: `PasswordOptions` always carries an account. The query
+is therefore built by hand against `SecItemDelete`.
+
+**What the probe found.** Two secrets stored under one service, one under another; sweep the first
+service:
+
+| Observation | Result |
+| --- | --- |
+| The other service survived | yes — the query is correctly scoped |
+| Every key of the swept service gone | **no** — one deleted, one left |
+
+`SecItemDelete` deletes a single matching item per call on macOS. Adding
+`kSecMatchLimit: kSecMatchLimitAll` changed nothing; macOS ignores the match limit here. The call
+is now repeated until `errSecItemNotFound`, bounded so an API that kept reporting success without
+deleting could not spin.
+
+**Why this needed running rather than reading.** It compiled, clippy passed, and the whole test
+suite was green — the bug lives entirely in what the OS does with a dictionary. The dangerous
+failure mode would have been the opposite one: a query missing its service attribute matches
+*every* generic password in the login keychain. That is why the probe checks a bystander service
+first, and why the check that mattered most is the one that passed.
+
+**What was shipping before the probe.** Uninstall would have deleted one credential and silently
+left the rest, while reporting success — breaking its own guarantee in the quietest possible way.
+
+---
+
 ## Summary of open risks
 
 | ID | Risk | Severity | Spike |
