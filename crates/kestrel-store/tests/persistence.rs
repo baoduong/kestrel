@@ -135,7 +135,7 @@ fn newer_schema_is_named_and_left_intact() {
         Store::open_at(path),
         Err(StoreError::NewerSchemaVersion {
             found: 99,
-            supported: 2
+            supported: 3
         })
     ));
     let version: String = conn

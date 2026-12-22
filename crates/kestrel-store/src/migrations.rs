@@ -2,9 +2,9 @@
 
 use rusqlite::Connection;
 
-use crate::{StoreError, aliases, preferences, snippets, usage};
+use crate::{StoreError, aliases, preferences, quicklinks, snippets, usage};
 
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 
 pub(crate) fn check_version(conn: &Connection) -> Result<u64, StoreError> {
     let exists: bool = conn.query_row(
@@ -52,6 +52,9 @@ pub(crate) fn initialize(conn: &mut Connection) -> Result<(), StoreError> {
     }
     if version < 2 {
         tx.execute_batch(snippets::SCHEMA)?;
+    }
+    if version < 3 {
+        tx.execute_batch(quicklinks::SCHEMA)?;
         tx.execute(
             "INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?1)",
             [VERSION.to_string()],

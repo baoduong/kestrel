@@ -463,6 +463,7 @@ name = "kestrel-store"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "kestrel-core",
  "rusqlite",
  "serde_json",
  "tempfile",

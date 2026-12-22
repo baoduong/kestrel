@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 caseless = "0.2"
+kestrel-core = { version = "0.1.0", path = "../kestrel-core" }
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 serde_json = "1"
 tempfile = "3"

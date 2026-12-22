@@ -12,6 +12,9 @@ pub mod calc;
 pub mod corpus;
 pub mod layouts;
 pub mod matcher;
+mod quicklinks;
 pub mod ranking;
 pub mod snippets;
 mod units;
+
+pub use quicklinks::{DestinationError, QuicklinkDestination};

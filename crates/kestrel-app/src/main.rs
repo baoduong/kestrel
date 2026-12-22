@@ -12,10 +12,12 @@ use kestrel_core::snippets::SnippetContext;
 use kestrel_platform::apps::{self, App};
 use kestrel_platform::expansion::{self, Outcome};
 use kestrel_platform::hotkey::{Action, Binding, Hotkeys};
+use kestrel_platform::system;
 use kestrel_platform::watch::AppWatcher;
 use kestrel_platform::windows::{self, Frame};
 use kestrel_platform::{clipboard, datetime, focus, insertion, permissions};
 use kestrel_store::Store;
+use kestrel_ui::confirm::{Confirmation, Outcome as Answer};
 use kestrel_ui::panel::Panel;
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
 use kestrel_ui::runloop;
@@ -74,11 +76,7 @@ fn main() {
     let mut restore = RestoreState::default();
     let mut trust = permissions::TrustWatcher::new();
 
-    let (panel, field, mut list) = build_panel(mtm);
-
-    let mut matcher = Matcher::default();
-    let mut shown: Vec<Hit> = Vec::new();
-    let mut open = false;
+    let mut surface = Surface::new(mtm);
 
     eprintln!(
         "kestrel ready: {} applications, press {}",
@@ -94,13 +92,13 @@ fn main() {
             expansion_enabled,
             &exclusions,
             &catalog.snippets,
-            open,
+            surface.open,
         );
 
         // Rescan only while the panel is hidden. A directory walk during a
         // summon would land straight on the interaction path that SC-002
         // constrains, and the owner cannot see a corpus change mid-query.
-        if !open && watcher.as_ref().is_some_and(AppWatcher::take_stale) {
+        if !surface.open && watcher.as_ref().is_some_and(AppWatcher::take_stale) {
             catalog.reload(store.as_ref());
             expansion::set_keywords(keywords(&catalog.snippets));
         }
@@ -110,49 +108,22 @@ fn main() {
         }
 
         if dispatch_hotkeys(&hotkeys, &mut restore, &trust, mtm) {
-            if open {
-                dismiss(&panel, &field, &mut open);
+            if surface.open {
+                surface.dismiss();
             } else {
-                field.clear();
-                panel.show(mtm);
-                open = true;
-                refresh(
-                    &mut matcher,
-                    &field,
-                    &mut list,
-                    &mut shown,
-                    &catalog,
-                    store.as_ref(),
-                );
+                surface.summon(mtm, &catalog, store.as_ref());
             }
         }
 
-        if !open {
+        if !surface.open {
             continue;
         }
 
-        if field.take_dirty() {
-            refresh(
-                &mut matcher,
-                &field,
-                &mut list,
-                &mut shown,
-                &catalog,
-                store.as_ref(),
-            );
+        if surface.field.take_dirty() {
+            surface.refresh(&catalog, store.as_ref());
         }
 
-        for command in field.take_commands() {
-            match command {
-                Command::MoveDown => list.move_down(),
-                Command::MoveUp => list.move_up(),
-                Command::Dismiss => dismiss(&panel, &field, &mut open),
-                Command::Activate => {
-                    activate(&list, &shown, &catalog, &field, &mut store);
-                    dismiss(&panel, &field, &mut open);
-                }
-            }
-        }
+        surface.handle_keys(&catalog, &mut store);
     }
 }
 
@@ -201,6 +172,15 @@ enum Hit {
     Calculation { plain: String },
     Application(ItemId),
     Snippet { id: String },
+    SystemCommand(system::Command),
+}
+
+/// What activating a row asked for.
+enum Activation {
+    /// Finished; close the panel.
+    Done,
+    /// Destructive, so it waits behind a confirmation gate (FR-040).
+    Confirm(system::Command),
 }
 
 fn items(
@@ -223,6 +203,13 @@ fn items(
             keywords: Vec::new(),
         });
 
+    let commands = system::ALL.iter().map(|command| SearchableItem {
+        id: ItemId::Command(command.id().to_owned()),
+        title: command.title().to_owned(),
+        subtitle: Some("System".to_owned()),
+        keywords: Vec::new(),
+    });
+
     let snippets = snippets.iter().map(|snippet| SearchableItem {
         id: ItemId::Snippet(snippet.id.clone()),
         title: snippet.name.clone(),
@@ -232,7 +219,7 @@ fn items(
         keywords: snippet.keyword.clone().into_iter().collect(),
     });
 
-    apps.chain(snippets).collect()
+    apps.chain(snippets).chain(commands).collect()
 }
 
 /// Snippets the owner has saved. A store that will not read them costs the
@@ -272,32 +259,148 @@ fn exclusions(store: Option<&Store>) -> Exclusions {
     Exclusions::new(read("excluded_apps"), read("excluded_folders"))
 }
 
-fn dismiss(panel: &Panel, field: &QueryField, open: &mut bool) {
-    panel.hide();
-    field.clear();
-    let _ = field.take_dirty();
-    *open = false;
+/// The panel and everything whose state changes with it.
+///
+/// These move as one: summoning clears the field and rebuilds both the rows
+/// and the hits behind them, and a confirmation gate replaces those rows
+/// until it is answered. Passing them separately meant eight arguments to
+/// anything that touched the panel.
+struct Surface {
+    panel: Panel,
+    field: QueryField,
+    list: ResultList,
+    shown: Vec<Hit>,
+    matcher: Matcher,
+    open: bool,
+    gate: Option<(Confirmation, system::Command)>,
 }
 
-/// Repeats if the text moved while the search ran: a fast typist can commit
-/// another character mid-render, and showing a prefix they have already typed
-/// past is the stale-results failure the spec calls out. Bounded so a held
-/// key cannot spin here; the next tick takes what is left.
-fn refresh(
-    matcher: &mut Matcher,
-    field: &QueryField,
-    list: &mut ResultList,
-    shown: &mut Vec<Hit>,
-    catalog: &Catalog,
-    store: Option<&Store>,
-) {
-    const MAX_CATCHUP: usize = 4;
-
-    for _ in 0..MAX_CATCHUP {
-        let rendered = render(matcher, field, list, shown, catalog, store);
-        if rendered == field.query() {
-            return;
+impl Surface {
+    fn new(mtm: MainThreadMarker) -> Self {
+        let (panel, field, list) = build_panel(mtm);
+        Self {
+            panel,
+            field,
+            list,
+            shown: Vec::new(),
+            matcher: Matcher::default(),
+            open: false,
+            gate: None,
         }
+    }
+
+    fn summon(&mut self, mtm: MainThreadMarker, catalog: &Catalog, store: Option<&Store>) {
+        self.field.clear();
+        self.panel.show(mtm);
+        self.open = true;
+        self.refresh(catalog, store);
+    }
+
+    fn dismiss(&mut self) {
+        self.panel.hide();
+        self.field.clear();
+        let _ = self.field.take_dirty();
+        self.open = false;
+        self.gate = None;
+    }
+
+    /// Runs every key pressed since the last turn.
+    fn handle_keys(&mut self, catalog: &Catalog, store: &mut Option<Store>) {
+        for command in self.field.take_commands() {
+            // A destructive command holds the panel open behind its gate, so
+            // keys go there until it is answered.
+            if self.gate.is_some() {
+                if answer_gate(&mut self.gate, command) {
+                    self.dismiss();
+                }
+                continue;
+            }
+
+            match command {
+                Command::MoveDown => self.list.move_down(),
+                Command::MoveUp => self.list.move_up(),
+                Command::Dismiss => self.dismiss(),
+                Command::Activate => match self.activate(catalog, store) {
+                    Activation::Done => self.dismiss(),
+                    Activation::Confirm(pending) => {
+                        self.gate =
+                            Some((Confirmation::new(format!("{}?", pending.title())), pending));
+                        self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
+                    }
+                },
+            }
+        }
+    }
+
+    /// Rebuilds the rows for the current query.
+    ///
+    /// Repeats if the text moved while the search ran: a fast typist can
+    /// commit another character mid-render, and showing a prefix they have
+    /// already moved past reads as lag.
+    fn refresh(&mut self, catalog: &Catalog, store: Option<&Store>) {
+        const MAX_CATCHUP: usize = 4;
+
+        for _ in 0..MAX_CATCHUP {
+            let rendered = render(
+                &mut self.matcher,
+                &self.field,
+                &mut self.list,
+                &mut self.shown,
+                catalog,
+                store,
+            );
+            if rendered == self.field.query() {
+                return;
+            }
+        }
+    }
+
+    fn activate(&self, catalog: &Catalog, store: &mut Option<Store>) -> Activation {
+        let Some(index) = self.list.selected() else {
+            return Activation::Done;
+        };
+        let Some(hit) = self.shown.get(index) else {
+            return Activation::Done;
+        };
+
+        let bundle_id = match hit {
+            Hit::Calculation { plain } => {
+                clipboard::write_text(plain);
+                return Activation::Done;
+            }
+            Hit::Snippet { id } => {
+                insert_snippet(id, &catalog.snippets);
+                return Activation::Done;
+            }
+            Hit::SystemCommand(command) => {
+                if command.is_destructive() {
+                    return Activation::Confirm(*command);
+                }
+                run_system_command(*command);
+                return Activation::Done;
+            }
+            Hit::Application(ItemId::App(bundle_id)) => bundle_id,
+            Hit::Application(_) => return Activation::Done,
+        };
+        let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
+            return Activation::Done;
+        };
+
+        if let Err(error) = apps::launch(app) {
+            eprintln!("kestrel: {error}");
+            return Activation::Done;
+        }
+
+        // Recording the choice is what makes the next search rank it first. A
+        // failure here costs ranking quality, never the launch that happened.
+        if let Some(store) = store.as_mut()
+            && let Err(error) =
+                store.record_selection(bundle_id, &self.field.query(), now_seconds())
+        {
+            eprintln!("kestrel: could not record selection: {error}");
+        }
+
+        Activation::Done
     }
 }
 
@@ -349,6 +452,24 @@ fn render(
             continue;
         }
 
+        if let ItemId::Command(id) = &result.item_id {
+            let Some(command) = system::ALL.iter().find(|c| c.id() == id) else {
+                continue;
+            };
+            rows.push(Row {
+                title: command.title().to_owned(),
+                subtitle: Some(if command.is_destructive() {
+                    "System - asks first".to_owned()
+                } else {
+                    "System".to_owned()
+                }),
+                highlights: result.indices.clone(),
+                icon_path: None,
+            });
+            shown.push(Hit::SystemCommand(*command));
+            continue;
+        }
+
         let ItemId::App(bundle_id) = &result.item_id else {
             continue;
         };
@@ -378,43 +499,56 @@ fn render(
     query
 }
 
-fn activate(
-    list: &ResultList,
-    shown: &[Hit],
-    catalog: &Catalog,
-    field: &QueryField,
-    store: &mut Option<Store>,
-) {
-    let Some(index) = list.selected() else { return };
-    let Some(hit) = shown.get(index) else { return };
-
-    let bundle_id = match hit {
-        Hit::Calculation { plain } => {
-            clipboard::write_text(plain);
-            return;
-        }
-        Hit::Snippet { id } => {
-            insert_snippet(id, &catalog.snippets);
-            return;
-        }
-        Hit::Application(ItemId::App(bundle_id)) => bundle_id,
-        Hit::Application(_) => return,
-    };
-    let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
-        return;
+/// Applies one keystroke to an open confirmation gate, running the command
+/// if it was confirmed. Reports whether the gate closed.
+fn answer_gate(gate: &mut Option<(Confirmation, system::Command)>, command: Command) -> bool {
+    let Some((confirmation, pending)) = gate.as_mut() else {
+        return false;
     };
 
-    if let Err(error) = apps::launch(app) {
-        eprintln!("kestrel: {error}");
-        return;
+    match confirmation.handle(command) {
+        Answer::Pending => false,
+        Answer::Cancelled => {
+            *gate = None;
+            true
+        }
+        Answer::Confirmed => {
+            let pending = *pending;
+            *gate = None;
+            run_system_command(pending);
+            true
+        }
     }
+}
 
-    // Recording the choice is what makes the next search rank it first. A
-    // failure here costs ranking quality, never the launch that just happened.
-    if let Some(store) = store.as_mut()
-        && let Err(error) = store.record_selection(bundle_id, &field.query(), now_seconds())
-    {
-        eprintln!("kestrel: could not record selection: {error}");
+/// The two rows a confirmation gate shows, with the selected one marked.
+///
+/// Cancel is listed first and selected, so the gate opens on the safe answer.
+fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row> {
+    let Some((confirmation, _)) = gate else {
+        return Vec::new();
+    };
+    vec![
+        Row {
+            title: confirmation.prompt().to_owned(),
+            subtitle: Some("Move down to confirm, Escape to cancel".to_owned()),
+            highlights: Vec::new(),
+            icon_path: None,
+        },
+        Row {
+            title: "Cancel".to_owned(),
+            subtitle: None,
+            highlights: Vec::new(),
+            icon_path: None,
+        },
+    ]
+}
+
+/// Runs a system command, reporting a refused permission by name rather than
+/// leaving the owner with a command that silently did nothing (FR-058).
+fn run_system_command(command: system::Command) {
+    if let Err(error) = command.run() {
+        eprintln!("kestrel: {}: {error}", command.title());
     }
 }
 

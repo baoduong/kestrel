@@ -129,7 +129,7 @@ fn upgrading_version_one_keeps_existing_records() {
     drop(old);
     Connection::open(&path)
         .unwrap()
-        .execute_batch("DROP TABLE snippets; UPDATE meta SET value='1' WHERE key='schema_version'")
+        .execute_batch("DROP TABLE quicklinks; DROP TABLE snippets; UPDATE meta SET value='1' WHERE key='schema_version'")
         .unwrap();
     let mut upgraded = Store::open_at(path).unwrap();
     assert!(upgraded.recovery().is_none());

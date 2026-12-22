@@ -7,10 +7,12 @@ mod aliases;
 mod db;
 mod migrations;
 mod preferences;
+mod quicklinks;
 mod snippets;
 mod usage;
 
 pub use db::{Recovery, Store, StoreError};
 pub use preferences::DEFAULT_EXPANSION_EXCLUSIONS;
+pub use quicklinks::{Quicklink, QuicklinkDraft};
 pub use snippets::{Snippet, SnippetDraft};
 pub use usage::UsageRecord;

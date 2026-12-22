@@ -216,11 +216,11 @@ stories are built is a rewrite, not a refactor.
 
 **Independent test**: Toggle appearance mode from the launcher and see the system change; create a Quicklink with a placeholder, invoke it with an argument, and see the correct destination open.
 
-- [ ] T093 [P] [US5] Implement system commands in `crates/kestrel-platform/src/system.rs` — sleep, lock screen, empty trash, toggle appearance, toggle hidden files, eject volumes, restart, shut down, quit all applications (FR-039)
-- [ ] T094 [US5] Implement the confirmation gate for destructive commands in `crates/kestrel-ui/src/confirm.rs` — empty trash, restart, shut down and quit-all require explicit confirmation (FR-040)
-- [ ] T095 [US5] Report missing permissions by name for commands that need them in `crates/kestrel-platform/src/system.rs`, never failing silently (FR-058)
-- [ ] T096 [P] [US5] Implement the `quicklinks` table in `crates/kestrel-store/src/quicklinks.rs` citing data-model.md `Quicklink.id`, `Quicklink.name` (non-empty), `Quicklink.destination` (absolute path or URL with scheme, at most one `{query}`) and `Quicklink.opens_with`
-- [ ] T097 [US5] Implement destination-type-driven argument substitution in `crates/kestrel-core/src/quicklinks.rs` — percent-encode for web destinations, insert literally for file paths, decided from the parsed destination type and never guessed (FR-042)
+- [X] T093 [P] [US5] Implement system commands in `crates/kestrel-platform/src/system.rs` — sleep, lock screen, empty trash, toggle appearance, toggle hidden files, eject volumes, restart, shut down, quit all applications (FR-039)
+- [X] T094 [US5] Implement the confirmation gate for destructive commands in `crates/kestrel-ui/src/confirm.rs` — empty trash, restart, shut down and quit-all require explicit confirmation (FR-040)
+- [X] T095 [US5] Report missing permissions by name for commands that need them in `crates/kestrel-platform/src/system.rs`, never failing silently (FR-058)
+- [X] T096 [P] [US5] Implement the `quicklinks` table in `crates/kestrel-store/src/quicklinks.rs` citing data-model.md `Quicklink.id`, `Quicklink.name` (non-empty), `Quicklink.destination` (absolute path or URL with scheme, at most one `{query}`) and `Quicklink.opens_with`
+- [X] T097 [US5] Implement destination-type-driven argument substitution in `crates/kestrel-core/src/quicklinks.rs` — percent-encode for web destinations, insert literally for file paths, decided from the parsed destination type and never guessed (FR-042)
 - [ ] T098 [US5] Implement the argument-entry state for placeholder Quicklinks and immediate run for those without in `crates/kestrel-ui/src/panel.rs` (FR-044)
 - [ ] T099 [P] [US5] Surface system commands and Quicklinks as `SearchableItem`s in `crates/kestrel-core/src/corpus.rs`
 - [ ] ~~T100~~ **Removed 2026-12-22** with FR-057. Export and import of snippets and Quicklinks is out of scope; the owner reconfigures from scratch on a new machine. `crates/kestrel-store/src/portability.rs` is not created.

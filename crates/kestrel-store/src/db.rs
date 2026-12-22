@@ -40,6 +40,12 @@ pub enum StoreError {
     },
     #[error("snippet not found: {0}")]
     SnippetNotFound(String),
+    #[error("enter a non-empty quicklink name")]
+    InvalidQuicklinkName,
+    #[error(transparent)]
+    InvalidQuicklinkDestination(#[from] kestrel_core::DestinationError),
+    #[error("quicklink not found: {0}")]
+    QuicklinkNotFound(String),
     #[error("SQLite selected journal mode {0} instead of WAL")]
     JournalMode(String),
 }
@@ -47,11 +53,11 @@ pub enum StoreError {
 #[derive(Debug, Error)]
 pub enum Recovery {
     #[error(
-        "Previous preferences, aliases, snippets and usage are unavailable ({reason}). Original files saved in {backup:?}."
+        "Previous preferences, aliases, snippets, quicklinks and usage are unavailable ({reason}). Original files saved in {backup:?}."
     )]
     Replaced { backup: PathBuf, reason: StoreError },
     #[error(
-        "Preferences, aliases, snippets and usage at {path:?} are unavailable ({reason}). Changes this session are temporary."
+        "Preferences, aliases, snippets, quicklinks and usage at {path:?} are unavailable ({reason}). Changes this session are temporary."
     )]
     Temporary { path: PathBuf, reason: StoreError },
 }
