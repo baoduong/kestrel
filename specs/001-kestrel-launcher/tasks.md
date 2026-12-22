@@ -200,7 +200,7 @@ stories are built is a rewrite, not a refactor.
 - [X] T085 [P] [US4] Implement layout geometry for halves, quarters, thirds, two-thirds, maximize, center and reasonable-size in `crates/kestrel-core/src/layouts.rs`, computed against the display's visible frame excluding menu bar and Dock (FR-033, FR-034)
 - [X] T086 [US4] Implement next-display movement in `crates/kestrel-platform/src/windows.rs` applying **position → size → position** again, because a resize can push the window off the destination display (FR-035)
 - [X] T087 [US4] Implement pre-layout frame capture and restore in `crates/kestrel-core/src/layouts.rs` citing data-model.md's WindowLayout transient state — the frame is captured before the **first** layout command, not before each one, so restore is not a one-step undo (FR-036)
-- [ ] T088 [US4] Implement per-layout hotkey binding in `crates/kestrel-platform/src/hotkey.rs` citing data-model.md `HotkeyBinding.action` for the `layout:<name>` form (FR-037)
+- [X] T088 [US4] Implement per-layout hotkey binding in `crates/kestrel-platform/src/hotkey.rs` citing data-model.md `HotkeyBinding.action` for the `layout:<name>` form (FR-037)
 - [X] T089 [US4] Implement the Accessibility permission prompt and polled grant detection in `crates/kestrel-platform/src/permissions.rs` using `AXIsProcessTrustedWithOptions`; macOS sends no notification when trust is granted
 - [X] T090 [US4] Handle `kAXErrorCannotComplete` and full-screen windows in `crates/kestrel-platform/src/windows.rs`, reporting non-intrusively and modifying **no other window** as a side effect (FR-038)
 - [X] T091 [US4] Handle display connect/disconnect/rearrange in `crates/kestrel-platform/src/windows.rs` by using the current configuration on the next command (spec edge case)

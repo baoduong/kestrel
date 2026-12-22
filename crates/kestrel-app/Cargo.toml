@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+global-hotkey = "0.11"
 kestrel-core = { version = "0.1.0", path = "../kestrel-core" }
 kestrel-platform = { version = "0.1.0", path = "../kestrel-platform" }
 kestrel-store = { version = "0.1.0", path = "../kestrel-store" }

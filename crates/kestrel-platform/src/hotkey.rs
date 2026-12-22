@@ -105,28 +105,85 @@ impl Default for Binding {
     }
 }
 
-pub struct Hotkey {
-    manager: GlobalHotKeyManager,
-    registered: HotKey,
-    binding: Binding,
+/// What a hotkey does, in the form `hotkeys.action` stores it (data-model.md).
+///
+/// Layouts and commands are carried as names rather than typed values because
+/// this layer registers key combinations; what a layout name means is decided
+/// where the geometry lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Summon,
+    Layout(String),
+    Command(String),
 }
 
-impl Hotkey {
-    /// Registers the summon hotkey.
+impl Action {
+    /// Reads the stored form. Returns nothing for an unknown prefix, so a row
+    /// written by a newer version is ignored rather than guessed at.
+    #[must_use]
+    pub fn parse(stored: &str) -> Option<Self> {
+        match stored {
+            "summon" => Some(Self::Summon),
+            _ => stored.split_once(':').and_then(|(kind, rest)| {
+                if rest.is_empty() {
+                    return None;
+                }
+                match kind {
+                    "layout" => Some(Self::Layout(rest.to_owned())),
+                    "command" => Some(Self::Command(rest.to_owned())),
+                    _ => None,
+                }
+            }),
+        }
+    }
+}
+
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Summon => write!(f, "summon"),
+            Self::Layout(name) => write!(f, "layout:{name}"),
+            Self::Command(id) => write!(f, "command:{id}"),
+        }
+    }
+}
+
+/// Every global hotkey Kestrel holds.
+///
+/// One manager for all of them, deliberately. `GlobalHotKeyEvent::receiver()`
+/// is a single process-wide queue, so two independent pollers would drain it
+/// and discard each other's presses. Draining happens once, here, and every
+/// press is matched against every binding.
+pub struct Hotkeys {
+    manager: GlobalHotKeyManager,
+    bound: Vec<(HotKey, Action)>,
+}
+
+impl Hotkeys {
+    /// # Errors
+    /// Returns `Registration` when the system refuses to create the manager.
+    pub fn new() -> Result<Self, BindingError> {
+        let manager = GlobalHotKeyManager::new().map_err(|e| BindingError::Registration {
+            combination: "any".to_owned(),
+            detail: e.to_string(),
+        })?;
+        Ok(Self {
+            manager,
+            bound: Vec::new(),
+        })
+    }
+
+    /// Claims one combination for one action.
     ///
     /// # Errors
     /// Returns `AlreadyClaimed` when the combination is taken, or
-    /// `Registration` for any other failure. Either way the specific binding
-    /// is named so the owner can pick another.
-    pub fn register(binding: Binding) -> Result<Self, BindingError> {
-        let manager = GlobalHotKeyManager::new().map_err(|e| BindingError::Registration {
-            combination: binding.describe(),
-            detail: e.to_string(),
-        })?;
-
+    /// `Registration` otherwise. Either names the specific combination, so
+    /// the owner learns which one to change rather than that "a hotkey"
+    /// failed.
+    pub fn bind(&mut self, binding: Binding, action: Action) -> Result<(), BindingError> {
         let hotkey = HotKey::new(Some(binding.modifiers), binding.code);
 
-        manager.register(hotkey).map_err(|e| {
+        self.manager.register(hotkey).map_err(|e| {
             let combination = binding.describe();
             let detail = e.to_string();
             if detail.contains("already") || detail.contains("registered") {
@@ -139,41 +196,40 @@ impl Hotkey {
             }
         })?;
 
-        Ok(Self {
-            manager,
-            registered: hotkey,
-            binding,
-        })
+        self.bound.push((hotkey, action));
+        Ok(())
     }
 
-    #[must_use]
-    pub fn binding(&self) -> Binding {
-        self.binding
-    }
-
-    /// Non-blocking poll for a press since the last call.
+    /// Everything pressed since the last call, in no particular order.
     ///
     /// Carbon delivers on the main run loop, so this is called from the
     /// application's event pump rather than a background thread.
     #[must_use]
-    pub fn pressed(&self) -> bool {
-        let mut fired = false;
+    pub fn poll(&self) -> Vec<Action> {
+        let mut fired = Vec::new();
         while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if event.id == self.registered.id()
-                && event.state == global_hotkey::HotKeyState::Pressed
+            if event.state != global_hotkey::HotKeyState::Pressed {
+                continue;
+            }
+            if let Some((_, action)) = self
+                .bound
+                .iter()
+                .find(|(hotkey, _)| hotkey.id() == event.id)
             {
-                fired = true;
+                fired.push(action.clone());
             }
         }
         fired
     }
 }
 
-impl Drop for Hotkey {
+impl Drop for Hotkeys {
     fn drop(&mut self) {
         // Leaving a Carbon registration behind outlives the process and makes
         // the combination unusable until logout.
-        let _ = self.manager.unregister(self.registered);
+        for (hotkey, _) in &self.bound {
+            let _ = self.manager.unregister(*hotkey);
+        }
     }
 }
 

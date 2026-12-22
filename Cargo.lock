@@ -405,6 +405,7 @@ dependencies = [
 name = "kestrel-app"
 version = "0.1.0"
 dependencies = [
+ "global-hotkey",
  "kestrel-core",
  "kestrel-platform",
  "kestrel-store",

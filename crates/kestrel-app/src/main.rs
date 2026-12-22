@@ -2,16 +2,19 @@
 //!
 //! Runs as a background agent with no Dock icon, summoned by a global hotkey.
 
+use global_hotkey::hotkey::{Code, Modifiers};
 use kestrel_core::calc;
 use kestrel_core::corpus::{Corpus, Exclusions, ItemId, SearchableItem};
+use kestrel_core::layouts::{Layout, Rect, RestoreState};
 use kestrel_core::matcher::Matcher;
 use kestrel_core::ranking::{UsageHistory, UsageRecord};
 use kestrel_core::snippets::SnippetContext;
 use kestrel_platform::apps::{self, App};
 use kestrel_platform::expansion::{self, Outcome};
-use kestrel_platform::hotkey::{Binding, Hotkey};
+use kestrel_platform::hotkey::{Action, Binding, Hotkeys};
 use kestrel_platform::watch::AppWatcher;
-use kestrel_platform::{clipboard, datetime, focus, insertion};
+use kestrel_platform::windows::{self, Frame};
+use kestrel_platform::{clipboard, datetime, focus, insertion, permissions};
 use kestrel_store::Store;
 use kestrel_ui::panel::Panel;
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
@@ -48,20 +51,7 @@ fn main() {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
-    // A store that will not open must not stop the launcher. Ranking degrades
-    // to match quality alone, which is still a working launcher.
-    let mut store = match Store::open() {
-        Ok(store) => Some(store),
-        Err(error) => {
-            eprintln!("kestrel: running without learned ranking: {error}");
-            None
-        }
-    };
-
-    let Some(mut catalog) = Catalog::load(store.as_ref()) else {
-        eprintln!("kestrel: could not build the search corpus");
-        std::process::exit(1);
-    };
+    let (mut store, mut catalog) = open_store_and_catalog();
 
     // A failed watch costs live updates, never the launcher: the owner would
     // need a restart to see a newly installed application, nothing worse.
@@ -74,13 +64,15 @@ fn main() {
     expansion::set_keywords(keywords(&catalog.snippets));
 
     let binding = Binding::default();
-    let hotkey = match Hotkey::register(binding) {
-        Ok(hotkey) => hotkey,
+    let hotkeys = match bind_hotkeys(binding) {
+        Ok(hotkeys) => hotkeys,
         Err(error) => {
             eprintln!("kestrel: {error}");
             std::process::exit(1);
         }
     };
+    let mut restore = RestoreState::default();
+    let mut trust = permissions::TrustWatcher::new();
 
     let (panel, field, mut list) = build_panel(mtm);
 
@@ -113,7 +105,11 @@ fn main() {
             expansion::set_keywords(keywords(&catalog.snippets));
         }
 
-        if hotkey.pressed() {
+        if trust.poll() {
+            eprintln!("kestrel: Accessibility granted; window management is live");
+        }
+
+        if dispatch_hotkeys(&hotkeys, &mut restore, &trust, mtm) {
             if open {
                 dismiss(&panel, &field, &mut open);
             } else {
@@ -459,6 +455,167 @@ fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
         .count()
         .saturating_sub(resolved.caret_utf16);
     (resolved.text, caret_from_end)
+}
+
+/// Opens the store and builds the search corpus.
+///
+/// A store that will not open costs learned ranking, not the launcher:
+/// matching still works, so it degrades rather than exits. A corpus that
+/// cannot be built leaves nothing to search, so that does exit.
+fn open_store_and_catalog() -> (Option<Store>, Catalog) {
+    let store = match Store::open() {
+        Ok(store) => Some(store),
+        Err(error) => {
+            eprintln!("kestrel: running without learned ranking: {error}");
+            None
+        }
+    };
+
+    let Some(catalog) = Catalog::load(store.as_ref()) else {
+        eprintln!("kestrel: could not build the search corpus");
+        std::process::exit(1);
+    };
+
+    (store, catalog)
+}
+
+/// Runs every hotkey pressed since the last turn, reporting whether summon
+/// was among them.
+fn dispatch_hotkeys(
+    hotkeys: &Hotkeys,
+    restore: &mut RestoreState,
+    trust: &permissions::TrustWatcher,
+    mtm: MainThreadMarker,
+) -> bool {
+    let mut summoned = false;
+    for action in hotkeys.poll() {
+        match action {
+            Action::Summon => summoned = true,
+            Action::Layout(name) => apply_layout(&name, restore, trust, mtm),
+            Action::Command(_) => {}
+        }
+    }
+    summoned
+}
+
+/// Claims the summon combination and the default layout combinations.
+///
+/// A layout combination the system or another application already owns is
+/// reported and skipped: losing one arrangement is not a reason to refuse to
+/// start, while losing summon is (FR-037).
+fn bind_hotkeys(summon: Binding) -> Result<Hotkeys, kestrel_platform::hotkey::BindingError> {
+    let mut hotkeys = Hotkeys::new()?;
+    hotkeys.bind(summon, Action::Summon)?;
+
+    let layout_modifiers = Modifiers::CONTROL | Modifiers::ALT;
+    for (code, name) in [
+        (Code::ArrowLeft, "left-half"),
+        (Code::ArrowRight, "right-half"),
+        (Code::ArrowUp, "maximize"),
+        (Code::ArrowDown, "center"),
+        (Code::KeyN, "next-display"),
+        (Code::KeyR, "restore"),
+    ] {
+        let Ok(binding) = Binding::new(layout_modifiers, code) else {
+            continue;
+        };
+        if let Err(error) = hotkeys.bind(binding, Action::Layout(name.to_owned())) {
+            eprintln!("kestrel: no hotkey for {name}: {error}");
+        }
+    }
+
+    Ok(hotkeys)
+}
+
+/// Maps a stored layout name to its geometry. Restore is not a layout, so it
+/// has no entry here and is handled by the caller.
+fn layout_named(name: &str) -> Option<Layout> {
+    Some(match name {
+        "left-half" => Layout::LeftHalf,
+        "right-half" => Layout::RightHalf,
+        "top-half" => Layout::TopHalf,
+        "bottom-half" => Layout::BottomHalf,
+        "maximize" => Layout::Maximize,
+        "center" => Layout::Center,
+        "reasonable-size" => Layout::ReasonableSize,
+        _ => return None,
+    })
+}
+
+/// Rearranges the focused window.
+///
+/// The frame is captured before the first arrangement so restore returns the
+/// window to where the owner had it, not to the previous arrangement.
+fn apply_layout(
+    name: &str,
+    restore: &mut RestoreState,
+    trust: &permissions::TrustWatcher,
+    mtm: MainThreadMarker,
+) {
+    if !trust.trusted() {
+        eprintln!("kestrel: window management needs Accessibility; grant it in System Settings");
+        return;
+    }
+
+    let Some(window) = windows::focused_window() else {
+        eprintln!("kestrel: no focused window");
+        return;
+    };
+    let Some(current) = windows::frame(&window, mtm) else {
+        eprintln!("kestrel: could not read the window's frame");
+        return;
+    };
+
+    let key = windows::window_key(&window);
+    let target = if name == "restore" {
+        let Some(original) = restore.take(key) else {
+            eprintln!("kestrel: nothing to restore for this window");
+            return;
+        };
+        original
+    } else {
+        restore.capture_if_absent(key, to_rect(current));
+        let displays = windows::visible_frames(mtm);
+        let Some(index) = windows::display_of(current, &displays) else {
+            eprintln!("kestrel: the window is not on any display");
+            return;
+        };
+        if name == "next-display" {
+            let Some(moved) = windows::next_display_frame(current, &displays) else {
+                eprintln!("kestrel: only one display");
+                return;
+            };
+            to_rect(moved)
+        } else {
+            let Some(layout) = layout_named(name) else {
+                eprintln!("kestrel: no layout called {name}");
+                return;
+            };
+            layout.target(to_rect(displays[index]), to_rect(current))
+        }
+    };
+
+    if let Err(error) = windows::set_frame(&window, to_frame(target), mtm) {
+        eprintln!("kestrel: {error}");
+    }
+}
+
+const fn to_rect(frame: Frame) -> Rect {
+    Rect {
+        x: frame.x,
+        y: frame.y,
+        width: frame.width,
+        height: frame.height,
+    }
+}
+
+const fn to_frame(rect: Rect) -> Frame {
+    Frame {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+    }
 }
 
 /// Builds the panel and the query field and result list it contains.

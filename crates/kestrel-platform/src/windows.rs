@@ -128,6 +128,22 @@ pub fn focused_window() -> Option<CFRetained<AXUIElement>> {
     window.downcast::<AXUIElement>().ok()
 }
 
+/// A key identifying this window, stable for as long as it exists.
+///
+/// Restore state is per-window, and two `AXUIElement`s describing the same
+/// window are equal without being the same object, so the address will not
+/// do. `CFHash` is the documented way to ask; objc2 exposes the callback
+/// types but not the function, so it is declared here.
+#[must_use]
+pub fn window_key(window: &AXUIElement) -> u64 {
+    unsafe extern "C-unwind" {
+        fn CFHash(cf: *const c_void) -> usize;
+    }
+
+    // SAFETY: an AXUIElement is a CFType, which is what CFHash accepts.
+    unsafe { CFHash(std::ptr::from_ref::<AXUIElement>(window).cast()) as u64 }
+}
+
 fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
     let key = CFString::from_static_str(name);
     let mut value: *const CFType = std::ptr::null();
