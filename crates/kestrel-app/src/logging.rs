@@ -24,6 +24,7 @@ pub enum Feature {
     Quicklinks,
     Clipboard,
     Windows,
+    Extensions,
     Store,
     System,
 }

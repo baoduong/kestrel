@@ -382,10 +382,19 @@ fn disarm(state: &ControllerState) {
 
 /// Deletes an extension's Keychain items, by key or by whole service.
 ///
+/// Public because the launcher finishes interrupted uninstalls at startup and
+/// needs the same mapping; duplicating it would be two chances to get the
+/// prefix wrong.
+///
+/// # Errors
+/// Reports what the Keychain said, as `StoreError::KeychainCleanup`, so an
+/// uninstall that could not remove a credential says so rather than claiming
+/// it left nothing behind.
+///
 /// The store hands a service name already prefixed; `keychain` builds that
 /// prefix from an extension id, so the prefix is stripped back off rather
 /// than applied twice.
-fn sweep(service: &str, account: Option<&str>) -> Result<(), kestrel_store::StoreError> {
+pub fn sweep(service: &str, account: Option<&str>) -> Result<(), kestrel_store::StoreError> {
     let id = service.strip_prefix("com.kestrel.ext.").unwrap_or(service);
     let outcome = match account {
         Some(key) => keychain::remove(id, key),

@@ -363,6 +363,33 @@ fn check_for_updates() -> i32 {
     }
 }
 
+/// Completes uninstalls that were interrupted part way through.
+///
+/// `uninstall_extension` removes the row first and sweeps the Keychain and
+/// data directory afterwards, so a crash in between leaves a cleanup request
+/// behind. `pending_extension_cleanup` exists to find those on startup and
+/// nothing was calling it: an interrupted uninstall left credentials and
+/// files on disk permanently, with the extension already gone from the list.
+fn finish_interrupted_uninstalls(store: &Store) {
+    let Ok(pending) = store.pending_extension_cleanup() else {
+        return;
+    };
+
+    for id in pending {
+        if let Err(error) = store.finish_extension_cleanup(&id, &mut |service, account| {
+            kestrel_ui::preferences::extensions_tab::sweep(service, account)
+        }) {
+            // Left in the queue deliberately: the next launch tries again
+            // rather than forgetting that something is still on disk.
+            eprintln!("kestrel: could not finish removing {id}: {error}");
+            logging::record(&logging::Event::FeatureFailure(
+                logging::Feature::Extensions,
+                std::io::ErrorKind::Other,
+            ));
+        }
+    }
+}
+
 /// Whether the Accessibility prompt has been shown this run.
 ///
 /// The prompt opens System Settings, so asking again on every keypress would
@@ -889,6 +916,7 @@ fn open_store_and_catalog() -> (Option<Store>, Catalog) {
                     std::io::ErrorKind::InvalidData,
                 ));
             }
+            finish_interrupted_uninstalls(&store);
             Some(store)
         }
         Err(error) => {

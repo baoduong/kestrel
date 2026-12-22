@@ -27,7 +27,7 @@
 //! does, takes effect at next launch: this crate does not own the running
 //! hotkey manager, result list or corpus that `kestrel-app` wires elsewhere.
 
-mod extensions_tab;
+pub mod extensions_tab;
 mod general_tab;
 mod hotkey_editor;
 mod keys;
