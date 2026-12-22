@@ -193,17 +193,17 @@ stories are built is a rewrite, not a refactor.
 
 **Independent test**: With a window focused, invoke "left half" and confirm it occupies exactly the left half of the display's usable area, excluding menu bar and Dock.
 
-- [ ] T081 [US4] Implement `AXUIElement` access in `crates/kestrel-platform/src/windows.rs` — frontmost PID from `NSWorkspace.frontmostApplication`, then `AXUIElementCreateApplication` and `kAXFocusedWindowAttribute` per research.md D-04
-- [ ] T082 [US4] Implement the single AX↔Cocoa coordinate conversion function in `crates/kestrel-platform/src/windows.rs`; AX is top-left-origin global and Cocoa is bottom-left, and scattering this conversion guarantees sign bugs
-- [ ] T083 [US4] Implement position and size read/write via `AXValueCreate` in `crates/kestrel-platform/src/windows.rs`
-- [ ] T084 [US4] Implement settability detection with `AXUIElementIsAttributeSettable` **and read-back after write** in `crates/kestrel-platform/src/windows.rs` — many applications clamp to a minimum or snap to a grid, and FR-038 requires reporting that rather than claiming success
-- [ ] T085 [P] [US4] Implement layout geometry for halves, quarters, thirds, two-thirds, maximize, center and reasonable-size in `crates/kestrel-core/src/layouts.rs`, computed against the display's visible frame excluding menu bar and Dock (FR-033, FR-034)
-- [ ] T086 [US4] Implement next-display movement in `crates/kestrel-platform/src/windows.rs` applying **position → size → position** again, because a resize can push the window off the destination display (FR-035)
-- [ ] T087 [US4] Implement pre-layout frame capture and restore in `crates/kestrel-core/src/layouts.rs` citing data-model.md's WindowLayout transient state — the frame is captured before the **first** layout command, not before each one, so restore is not a one-step undo (FR-036)
+- [X] T081 [US4] Implement `AXUIElement` access in `crates/kestrel-platform/src/windows.rs` — frontmost PID from `NSWorkspace.frontmostApplication`, then `AXUIElementCreateApplication` and `kAXFocusedWindowAttribute` per research.md D-04
+- [X] T082 [US4] Implement the single AX↔Cocoa coordinate conversion function in `crates/kestrel-platform/src/windows.rs`; AX is top-left-origin global and Cocoa is bottom-left, and scattering this conversion guarantees sign bugs
+- [X] T083 [US4] Implement position and size read/write via `AXValueCreate` in `crates/kestrel-platform/src/windows.rs`
+- [X] T084 [US4] Implement settability detection with `AXUIElementIsAttributeSettable` **and read-back after write** in `crates/kestrel-platform/src/windows.rs` — many applications clamp to a minimum or snap to a grid, and FR-038 requires reporting that rather than claiming success
+- [X] T085 [P] [US4] Implement layout geometry for halves, quarters, thirds, two-thirds, maximize, center and reasonable-size in `crates/kestrel-core/src/layouts.rs`, computed against the display's visible frame excluding menu bar and Dock (FR-033, FR-034)
+- [X] T086 [US4] Implement next-display movement in `crates/kestrel-platform/src/windows.rs` applying **position → size → position** again, because a resize can push the window off the destination display (FR-035)
+- [X] T087 [US4] Implement pre-layout frame capture and restore in `crates/kestrel-core/src/layouts.rs` citing data-model.md's WindowLayout transient state — the frame is captured before the **first** layout command, not before each one, so restore is not a one-step undo (FR-036)
 - [ ] T088 [US4] Implement per-layout hotkey binding in `crates/kestrel-platform/src/hotkey.rs` citing data-model.md `HotkeyBinding.action` for the `layout:<name>` form (FR-037)
-- [ ] T089 [US4] Implement the Accessibility permission prompt and polled grant detection in `crates/kestrel-platform/src/permissions.rs` using `AXIsProcessTrustedWithOptions`; macOS sends no notification when trust is granted
-- [ ] T090 [US4] Handle `kAXErrorCannotComplete` and full-screen windows in `crates/kestrel-platform/src/windows.rs`, reporting non-intrusively and modifying **no other window** as a side effect (FR-038)
-- [ ] T091 [US4] Handle display connect/disconnect/rearrange in `crates/kestrel-platform/src/windows.rs` by using the current configuration on the next command (spec edge case)
+- [X] T089 [US4] Implement the Accessibility permission prompt and polled grant detection in `crates/kestrel-platform/src/permissions.rs` using `AXIsProcessTrustedWithOptions`; macOS sends no notification when trust is granted
+- [X] T090 [US4] Handle `kAXErrorCannotComplete` and full-screen windows in `crates/kestrel-platform/src/windows.rs`, reporting non-intrusively and modifying **no other window** as a side effect (FR-038)
+- [X] T091 [US4] Handle display connect/disconnect/rearrange in `crates/kestrel-platform/src/windows.rs` by using the current configuration on the next command (spec edge case)
 - [ ] T092 [US4] Add the layout-accuracy harness in `crates/kestrel-bench/src/bin/layout_accuracy.rs` asserting within-1-point placement across the owner's 20 most-used applications (SC-011)
 
 **Checkpoint**: US1-US4 independently usable.

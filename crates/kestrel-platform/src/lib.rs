@@ -18,3 +18,7 @@ pub mod datetime;
 pub mod focus;
 
 pub mod expansion;
+
+pub mod permissions;
+
+pub mod windows;

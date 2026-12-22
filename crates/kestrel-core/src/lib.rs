@@ -1,5 +1,5 @@
 //! Kestrel's logic core: the searchable corpus, fuzzy matching, ranking,
-//! calculation, and snippet expansion.
+//! calculation, snippet expansion, and window layouts.
 //!
 //! This crate is deliberately free of platform dependencies. Nothing here may
 //! reference `objc2` or call into macOS, so every rule in it can be tested
@@ -10,6 +10,7 @@
 
 pub mod calc;
 pub mod corpus;
+pub mod layouts;
 pub mod matcher;
 pub mod ranking;
 pub mod snippets;

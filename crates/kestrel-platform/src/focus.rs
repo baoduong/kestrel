@@ -93,7 +93,7 @@ pub fn frontmost_bundle_id() -> Option<String> {
     Some(app.bundleIdentifier()?.to_string())
 }
 
-fn frontmost_pid() -> Option<libc::pid_t> {
+pub(crate) fn frontmost_pid() -> Option<libc::pid_t> {
     let workspace = NSWorkspace::sharedWorkspace();
     let app = workspace.frontmostApplication()?;
     Some(app.processIdentifier())
