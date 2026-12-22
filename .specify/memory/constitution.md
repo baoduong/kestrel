@@ -9,9 +9,9 @@ implementation. Everything else is a judgment call to be made in the plan or in 
 ### I. Local-Only, Account-Free (NON-NEGOTIABLE)
 
 Kestrel MUST function completely with no network connection, no account, and no sign-in.
-All user data — preferences, clipboard history, snippets, Quicklinks, aliases, and usage
-ranking — MUST be stored only on the local device. Kestrel MUST NOT transmit queries,
-clipboard contents, snippet contents, file names, or usage data off the device. Kestrel
+All user data — preferences, snippets, Quicklinks, aliases, and usage ranking — MUST be
+stored only on the local device. Kestrel MUST NOT transmit queries, clipboard contents,
+snippet contents, file names, or usage data off the device. Kestrel
 MUST NOT contain telemetry, analytics, or a crash-reporting backend. The only permissible
 source of network traffic is an extension the owner explicitly installed, and such traffic
 MUST be attributable to that extension rather than to the launcher.
@@ -58,7 +58,7 @@ Kestrel needs. The permitted output of such study is a requirements statement. T
 implementation, interface text, or assets is not permitted, and that distinction MUST be
 stated explicitly in any artifact recording such study.
 
-Rationale: Functional ideas — fuzzy search, clipboard history, window snapping — belong to
+Rationale: Functional ideas — fuzzy search, text expansion, window snapping — belong to
 no one, and building them is legitimate. Names, artwork, interface expression, and code do
 belong to someone. Keeping those two categories separate in writing is what keeps the
 project defensible, and it costs nothing when stated up front.
@@ -79,16 +79,34 @@ Monitoring is a launcher that gets uninstalled during setup.
 ### VI. Extensions Cannot Take Down the Launcher (NON-NEGOTIABLE)
 
 Every extension MUST execute in isolation from the launcher process. An extension that
-crashes, hangs, leaks memory, or exceeds its execution time budget MUST leave the launcher
-responsive, MUST NOT affect any other extension, and MUST surface an actionable error on
-the command that failed. Extension preferences marked secret MUST be stored in the
-operating system's secure credential store and MUST NOT appear in configuration files or
-logs. The extension protocol MUST be versioned, and an extension declaring an unsupported
-version MUST be refused with the supported range named.
+crashes, hangs, violates the protocol, or exceeds its CPU or wall-clock budget MUST leave
+the launcher responsive, MUST NOT affect any other extension, and MUST surface an
+actionable error on the command that failed.
+
+Extension memory growth MUST be monitored, and an extension exceeding its memory budget
+MUST be terminated within one sampling interval. Kestrel guarantees **detection and
+termination, not prevention**: macOS offers no hard memory limit for a child process. This
+is measured, not assumed — spike S-05 found that `setrlimit(RLIMIT_AS, …)` fails outright
+with `EINVAL`, that the default limit is unbounded and cannot be lowered, and that a child
+told to cap itself at 64 MiB went on to allocate and touch 256 MiB. The replacement
+mechanism was confirmed in the same run: `proc_pid_rusage` reports a child's physical
+footprint accurately enough to drive the watchdog.
+
+Extension preferences marked secret MUST be stored in the operating system's secure
+credential store and MUST NOT appear in configuration files or logs. The extension protocol
+MUST be versioned, and an extension declaring an unsupported version MUST be refused with
+the supported range named.
+
+Isolation here is a **stability** boundary, not a **security** boundary. An extension runs
+with the owner's full privileges. The trust decision is made once, at install time, when
+the manifest and its declarations are shown. Nothing in this principle should be read as
+protection against a hostile extension.
 
 Rationale: The moment third-party code shares the launcher's process, the launcher's
 reliability becomes a property of code nobody reviewed. Isolation is cheap to design in and
-effectively impossible to retrofit.
+effectively impossible to retrofit. The memory wording is deliberately narrower than the
+rest: a constitution that asserts an unenforceable guarantee is worse than one that states
+the real boundary, because the first invites code written as though the guarantee held.
 
 ### VII. Owner-Verifiable, Owner-Sized
 
@@ -117,7 +135,7 @@ installed applications and 100 installed commands.
 | Final keystroke to ranked results displayed | < 50 ms (p95) | Every release candidate |
 | Cold launch to able to serve first query | < 1 s | Every release candidate |
 | Idle CPU, no window open | < 1% of one core over 10 min | Every release candidate |
-| Idle resident memory, 1,000 clipboard entries | < 150 MB | Every release candidate |
+| Idle resident memory, full corpus loaded | < 150 MB | Every release candidate |
 
 Quality gates that MUST hold before any change is considered done:
 
@@ -131,9 +149,13 @@ Quality gates that MUST hold before any change is considered done:
 - No outbound network connection originates from the launcher process during a full
   exercise of the changed feature (Principle I), verified by network monitoring at least
   once per release candidate.
-- Clipboard content marked concealed or transient, or originating from a password manager,
-  is absent from recorded history.
+- No secret preference value, snippet body, or clipboard content appears in the log file,
+  verified by searching the log after exercising the changed feature.
 - A deliberately misbehaving test extension leaves the launcher responsive (Principle VI).
+  The suite MUST also assert the documented limitations rather than skip them: a child that
+  detaches from its process group survives, and a memory flood is terminated rather than
+  prevented. A suite that quietly omits these would let the project believe it holds
+  guarantees it does not.
 
 Failing tests MUST NOT be deleted, skipped, or made to pass by weakening the assertion.
 Type errors and lint failures MUST NOT be suppressed. Where a check genuinely does not
@@ -193,4 +215,4 @@ either compliance or a justified exemption. An unjustified conflict blocks the p
 quality gates above are the automated half of this review and are not waivable by assertion
 — a gate is satisfied by a run, not by an opinion that it would pass.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-22 | **Last Amended**: 2026-12-22
+**Version**: 1.1.0 | **Ratified**: 2026-12-22 | **Last Amended**: 2026-12-22
