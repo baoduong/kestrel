@@ -16,7 +16,7 @@ use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventMask, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
     CGEventTapProxy, CGEventType,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
@@ -37,6 +37,17 @@ thread_local! {
     static BUFFER: RefCell<String> = const { RefCell::new(String::new()) };
     static KEYWORDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PENDING: RefCell<Option<String>> = const { RefCell::new(None) };
+    static OBSERVED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many key events the tap has delivered.
+///
+/// Creating a tap succeeds even when Input Monitoring is refused; macOS then
+/// simply never delivers anything. A count is the only way to tell a working
+/// tap from a silent one.
+#[must_use]
+pub fn observed_count() -> u64 {
+    OBSERVED.with(Cell::get)
 }
 
 /// Replaces the keywords the tap watches for.
@@ -136,6 +147,7 @@ unsafe extern "C-unwind" fn on_event(
     match kind {
         CGEventType::LeftMouseDown | CGEventType::RightMouseDown => reset(),
         CGEventType::KeyDown => {
+            OBSERVED.with(|count| count.set(count.get().saturating_add(1)));
             if is_command_chord(event_ref) {
                 reset();
             } else {

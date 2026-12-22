@@ -235,6 +235,40 @@ mis-typing. The exclusion list ships pre-populated. This converts an open-ended 
 tuning burden into a bounded, testable promise — and a declined expansion is strictly better than
 a botched one, because a mis-typed line in someone's editor is worse than no expansion at all.
 
+### S-04 measured result (2026-12-22) — **PARTIAL**, three fields still need a human
+
+`crates/kestrel-bench/src/bin/probe_expansion.rs`, listen-only. It types nothing and changes
+nothing; it reports what the tap receives and what the focused field turns out to be.
+
+| Observation | Result | How |
+| --- | --- | --- |
+| Accessibility granted | yes | `AXIsProcessTrusted` |
+| Event tap creation | succeeds | `CGEventTapCreate` returned a port |
+| Terminal (WezTerm) focused field | `NonStandard` → expansion declined | `AXRole` was not one of the four system text roles |
+| System-standard text field | **not yet measured** | needs a human to focus one and type |
+| Password field | **not yet measured** | same |
+| Vietnamese Telex session | **not yet measured** | same |
+
+**The finding that matters is a trap, not a number.** Creating an event tap succeeds whether or
+not Input Monitoring has been granted: macOS returns a valid port and then silently delivers
+nothing. So `Tap::start()` returning `Some` is *not* evidence that expansion works, and any
+check built on it would be reporting its own optimism. The only honest test is counting what
+arrives, which is why the probe reports a key-event count rather than a started/not-started flag.
+
+This is the same mistake recorded against the panel spike, in a new costume: there, a call whose
+return value was discarded proved nothing; here, a return value that *is* checked still proves
+less than it appears to. Both share a root — treating "the API did not refuse me" as "the thing
+works".
+
+The terminal result is the one that was cheap to get, and it is the expected one: a terminal
+draws its own text area, reports a role outside the four AppKit text roles, and is therefore
+declined. That is FR-029 behaving as designed rather than a limitation.
+
+**To finish this spike**: run `cargo run --release -p kestrel-bench --bin probe_expansion`, then
+within the 20-second window focus each of the three remaining fields in turn and type, including
+`kestrelprobe` to watch a keyword complete. A non-zero key-event count also settles whether Input
+Monitoring is granted, which nothing else here can establish.
+
 ---
 
 ## D-07: File search
@@ -639,6 +673,6 @@ in v1 would be two code paths for one job — Principle VII.
 | ~~R-01~~ | **Resolved 2026-12-22 by spike S-01.** Measured on the target machine: SC-001 p95 0.75-0.85 ms against a 100 ms budget, SC-002 p95 0.004-0.005 ms against 50 ms. D-02 stands. | — | S-01 done |
 | ~~R-02~~ | **Retired 2026-12-22.** Recent-macOS pasteboard read prompts firing for a background agent. Was the highest-severity risk in the plan. Removing clipboard history from scope removed the question outright rather than deferring it; spike S-02 is cancelled. Returns if clipboard history ever returns. | — | — |
 | ~~R-03~~ | **Measured 2026-12-22 by spike S-05.** Stronger than predicted: `setrlimit(RLIMIT_AS)` fails with `EINVAL` outright; the default is `RLIM_INFINITY` and cannot be lowered. `ri_phys_footprint` confirmed readable (129 MiB observed for a 128 MiB child), so the T119 watchdog is viable. Still needs the constitution v1.1.0 amendment. | Medium — doc change, not a code change | S-05 done |
-| R-04 | Keyword expansion is unreliable under Secure Input and under IME composition (including Vietnamese Telex) | **Reduced 2026-12-22** — FR-029 now guarantees expansion only where the system's standard text input is used, so applications implementing their own input are out of scope rather than an open-ended tuning burden. Remaining risk is mitigated by FR-032's shipped exclusion list and global disable | S-04 (reduced) |
+| R-04 | Keyword expansion is unreliable under Secure Input and under IME composition (including Vietnamese Telex) | **Reduced 2026-12-22** — FR-029 now guarantees expansion only where the system's standard text input is used, so applications implementing their own input are out of scope rather than an open-ended tuning burden. Remaining risk is mitigated by FR-032's shipped exclusion list and global disable. **S-04 partially measured 2026-12-22**: Accessibility granted, terminal correctly declined; the standard field, password field and Telex session still need a human to type. Tap creation was found to prove nothing about event delivery | S-04 (partial) |
 | R-05 | `objc2-*` crates are pre-1.0 with roughly annual breaking bumps | Low — budget one upgrade per year | — |
 | R-06 | Accessibility and Keychain grants are bound to code signature; unsigned dev builds lose them | Medium — makes stable local signing a prerequisite, not an afterthought | — |
