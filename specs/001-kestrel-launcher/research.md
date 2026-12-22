@@ -694,6 +694,29 @@ both rules without a compromise.
 
 ---
 
+## D-20: What the memory watchdog actually guarantees — **measured 2026-12-22**
+
+**The limitation**: an extension that floods memory is *terminated*, not *prevented*. S-05
+established why — macOS rejects `setrlimit(RLIMIT_AS)` with EINVAL, so there is no hard ceiling to
+set. The watchdog samples `ri_phys_footprint` every 250 ms and then follows the ordinary
+termination path: SIGTERM, 500 ms grace, SIGKILL.
+
+**Measured**: after a confirmed overshoot, a flooding child held its connection for **443 ms**
+before dying. That is detection latency plus part of the grace period, and it is the expected
+shape rather than a defect.
+
+**Why this is written down**: task T132 originally expected the kill "within roughly one sampling
+interval". One interval is the *detection* cost, not the bound. The conformance test asserts
+detection plus grace plus a scheduling margin, because asserting the narrower figure would assert
+a guarantee the supervisor never made — and the obvious way to make such a test pass is to delete
+the SIGTERM grace, which would be a real regression dressed as a fix.
+
+**What an extension can therefore do**: allocate freely for up to roughly three quarters of a
+second past its budget. On a machine already under memory pressure that is enough to matter. The
+mitigation is the budget itself being conservative, not the watchdog being fast.
+
+---
+
 ## Summary of open risks
 
 | ID | Risk | Severity | Spike |

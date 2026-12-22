@@ -8,6 +8,7 @@ members = [
     "crates/kestrel-platform",
     "crates/kestrel-ext",
     "crates/kestrel-bench",
+    "tests/conformance",
 ]
 
 [workspace.package]

@@ -22,6 +22,7 @@ pedantic = { level = "warn", priority = -1 }
 # hotkey types kestrel-platform already defines rather than duplicating them.
 global-hotkey = "0.11"
 kestrel-core = { version = "0.1.0", path = "../kestrel-core" }
+kestrel-ext = { version = "0.1.0", path = "../kestrel-ext" }
 kestrel-platform = { version = "0.1.0", path = "../kestrel-platform" }
 kestrel-store = { version = "0.1.0", path = "../kestrel-store" }
 objc2 = "0.6"

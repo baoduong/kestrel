@@ -608,6 +608,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-conformance"
+version = "0.1.0"
+dependencies = [
+ "kestrel-ext",
+ "libc",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "kestrel-core"
 version = "0.1.0"
 dependencies = [
@@ -667,6 +677,7 @@ version = "0.1.0"
 dependencies = [
  "global-hotkey",
  "kestrel-core",
+ "kestrel-ext",
  "kestrel-platform",
  "kestrel-store",
  "objc2",

@@ -15,3 +15,5 @@ pub mod results;
 pub mod confirm;
 
 pub mod preferences;
+
+pub mod extension_install;

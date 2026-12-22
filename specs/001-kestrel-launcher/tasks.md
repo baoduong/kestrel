@@ -284,10 +284,10 @@ stories are built is a rewrite, not a refactor.
 - [X] T120 [P] [US6] Implement the `extensions` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `Extension.id` (reverse-DNS, unique), `Extension.schema_version`, `Extension.enabled` and `Extension.last_error`
 - [X] T121 [US6] Implement the `extension_preferences` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `ExtensionPreference.value` — the column stays NULL for secret preferences, making the correct behaviour structural rather than a convention
 - [X] T122 [US6] Implement Keychain storage via `security-framework` under `com.kestrel.ext.<id>` in `crates/kestrel-platform/src/keychain.rs` (FR-049)
-- [ ] T123 [US6] Implement install with explicit user confirmation in `crates/kestrel-ui/src/extension_install.rs`, showing identity, commands, preferences **and the standing fact that an extension runs with full user privileges** — this confirmation is the only security boundary (research.md D-17)
+- [X] T123 [US6] Implement install with explicit user confirmation in `crates/kestrel-ui/src/extension_install.rs`, showing identity, commands, preferences **and the standing fact that an extension runs with full user privileges** — this confirmation is the only security boundary (research.md D-17)
 - [X] T124 [US6] Implement update semantics in `crates/kestrel-store/src/extensions.rs` — preferences survive by `id`, removed preferences have their values and Keychain items deleted, and a type-changed preference is reset rather than reinterpreted
 - [X] T125 [US6] Implement complete uninstall in `crates/kestrel-store/src/extensions.rs` removing the row, preferences, Keychain items and `data_dir` (FR-051)
-- [ ] T126 [US6] Implement required-preference prompting on first run in `crates/kestrel-ui/src/extension_install.rs` (FR-048)
+- [X] T126 [US6] Implement required-preference prompting on first run in `crates/kestrel-ui/src/extension_install.rs` (FR-048)
 - [X] T127 [US6] Surface extension commands as `SearchableItem`s with extension attribution in `crates/kestrel-core/src/corpus.rs`; identically-named commands from different extensions stay distinct via `ItemId::Extension` (FR-045, spec edge case)
 
 ### Reference extensions and conformance
@@ -295,8 +295,8 @@ stories are built is a rewrite, not a refactor.
 - [X] T128 [P] [US6] Write the bash reference extension in `examples/extensions/hello-bash/`
 - [X] T129 [P] [US6] Write the Python reference extension in `examples/extensions/hello-python/`
 - [X] T130 [P] [US6] Write the Rust reference extension in `examples/extensions/hello-rust/`
-- [ ] T131 [US6] Write the conformance harness in `tests/conformance/extension.rs` exercising crash, hang, memory flood, stdout garbage, oversized frame, forked grandchild and abrupt stdin close; every case must leave the launcher responsive (FR-046, FR-047)
-- [ ] T132 [US6] Add tests in `tests/conformance/limitations.rs` asserting the **documented limitations behave as documented** — a `setsid()` child survives the group kill, and a memory flood is killed within roughly one sampling interval rather than prevented; a suite that skipped these would let the project believe it has guarantees it does not have
+- [X] T131 [US6] Write the conformance harness in `tests/conformance/extension.rs` exercising crash, hang, memory flood, stdout garbage, oversized frame, forked grandchild and abrupt stdin close; every case must leave the launcher responsive (FR-046, FR-047)
+- [X] T132 [US6] Add tests in `tests/conformance/limitations.rs` asserting the **documented limitations behave as documented** — a `setsid()` child survives the group kill, and a memory flood is killed within roughly one sampling interval rather than prevented; a suite that skipped these would let the project believe it has guarantees it does not have
 
 **Checkpoint**: US6 complete. All six stories independently usable.
 

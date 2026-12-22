@@ -1,0 +1,24 @@
+[package]
+name = "kestrel-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[test]]
+name = "extension"
+path = "extension.rs"
+
+[[test]]
+name = "limitations"
+path = "limitations.rs"
+
+[dev-dependencies]
+kestrel-ext = { path = "../../crates/kestrel-ext" }
+libc = "0.2"
+tempfile = "3"
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+
+[lints]
+workspace = true
