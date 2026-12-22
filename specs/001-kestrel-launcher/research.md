@@ -772,6 +772,28 @@ mitigation is the budget itself being conservative, not the watchdog being fast.
 
 ---
 
+## S-06: SC-005 measured over its real interval — **2026-12-22**
+
+`cargo run --release -p kestrel-bench --bin idle 600`, launcher idle with the panel closed and a
+corpus of 300 applications, 200 snippets, 200 Quicklinks and the 9 built-in commands:
+
+| Criterion | Budget | Measured | |
+| --- | --- | --- | --- |
+| SC-005 CPU | < 1% of one core over 10 min | **0.545%** (3.272 s CPU over 600.008 s) | PASS |
+| SC-006 memory | < 150 MB resident | **18.6 MB** peak physical footprint | PASS |
+
+**Why the full interval mattered.** A 5-second sample of the same build reported 1.134% and
+failed. That was not a regression and not noise: it was the cost of starting up — discovering
+applications, building the corpus — divided by a window too short to amortise it. The harness
+says so itself, refusing to claim SC-005 from a short run. The 600-second measurement is the one
+the criterion asks for, and it comes in at just over half the budget.
+
+Worth keeping as a pattern rather than a one-off: a short sample of a startup-heavy process
+measures startup, not steady state, and reporting it as the criterion would have sent someone
+hunting a CPU leak that is not there.
+
+---
+
 ## D-21: SC-006's corpus condition cannot be reproduced — **measured 2026-12-22**
 
 **What SC-006 says**: while idle with a full corpus loaded — at least 300 applications, 100

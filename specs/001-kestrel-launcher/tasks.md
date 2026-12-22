@@ -320,6 +320,9 @@ stories are built is a rewrite, not a refactor.
 - [X] T140 [P] Implement user-consented update checking in `crates/kestrel-app/src/update.rs` with no auto-update path that bypasses consent (FR-060)
 - [X] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
 - [X] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
+  - **Measured 2026-12-22 over the full interval**: SC-005 CPU 0.545% of one core over 600 s
+    (budget 1%), SC-006 memory 18.6 MB (budget 150 MB). Both PASS. The corpus line still fails
+    at 9/100 native commands; see D-21 for why that is recorded rather than padded.
 - [ ] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
   - **The first audit was wrong; corrected 2026-12-22.** It reported "no mouse handler at all"
     and "nothing to fix was found". That was reached by grepping `crates/kestrel-ui/src/*.rs`,
