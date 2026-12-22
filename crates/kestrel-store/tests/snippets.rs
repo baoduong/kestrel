@@ -140,3 +140,47 @@ fn upgrading_version_one_keeps_existing_records() {
     let snippet = upgraded.create_snippet(REPLY).unwrap();
     assert_eq!(upgraded.list_snippets().unwrap(), [snippet]);
 }
+
+#[test]
+fn a_keyword_that_would_shadow_or_be_shadowed_is_rejected() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open_at(dir.path().join("kestrel.db")).unwrap();
+    store.create_snippet(REPLY).unwrap();
+    store
+        .create_snippet(SnippetDraft {
+            name: "Signature",
+            keyword: Some("kýtên"),
+            ..REPLY
+        })
+        .unwrap();
+
+    // "ré" already exists and would fire before this one ever completed.
+    let longer = store
+        .create_snippet(SnippetDraft {
+            name: "Longer",
+            keyword: Some("réponse"),
+            ..REPLY
+        })
+        .unwrap_err();
+    assert!(matches!(longer, StoreError::ShadowedSnippetKeyword { .. }));
+
+    // The other direction: this one would shadow the existing "kýtên".
+    let shorter = store
+        .create_snippet(SnippetDraft {
+            name: "Shorter",
+            keyword: Some("ký"),
+            ..REPLY
+        })
+        .unwrap_err();
+    assert!(matches!(shorter, StoreError::ShadowedSnippetKeyword { .. }));
+
+    // A keyword sharing no prefix is still accepted, so the check is not a
+    // blanket refusal of anything that looks similar.
+    store
+        .create_snippet(SnippetDraft {
+            name: "Address",
+            keyword: Some("địachỉ"),
+            ..REPLY
+        })
+        .unwrap();
+}

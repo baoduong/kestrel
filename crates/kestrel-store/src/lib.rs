@@ -11,5 +11,6 @@ mod snippets;
 mod usage;
 
 pub use db::{Recovery, Store, StoreError};
+pub use preferences::DEFAULT_EXPANSION_EXCLUSIONS;
 pub use snippets::{Snippet, SnippetDraft};
 pub use usage::UsageRecord;

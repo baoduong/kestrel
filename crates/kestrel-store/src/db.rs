@@ -30,6 +30,14 @@ pub enum StoreError {
     InvalidSnippetKeyword,
     #[error("keyword '{keyword}' already belongs to snippet '{name}'")]
     DuplicateSnippetKeyword { keyword: String, name: String },
+    #[error(
+        "keyword '{keyword}' cannot be used because '{existing}' (snippet '{name}') would always expand first"
+    )]
+    ShadowedSnippetKeyword {
+        keyword: String,
+        existing: String,
+        name: String,
+    },
     #[error("snippet not found: {0}")]
     SnippetNotFound(String),
     #[error("SQLite selected journal mode {0} instead of WAL")]

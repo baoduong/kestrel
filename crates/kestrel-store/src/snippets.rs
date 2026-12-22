@@ -97,6 +97,32 @@ impl Store {
                 name,
             });
         }
+        // Expansion fires the moment a keyword completes, so if one keyword is
+        // a prefix of another the shorter always wins and the longer can never
+        // be typed. Comparison happens here rather than in SQL because LIKE
+        // would treat a '%' or '_' inside a keyword as a wildcard.
+        if let Some(keyword) = draft.keyword {
+            let mut stmt = tx.prepare(
+                "SELECT keyword, name FROM snippets WHERE keyword IS NOT NULL AND id IS NOT ?1",
+            )?;
+            let clash = stmt
+                .query_map(params![id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
+                .find(|(existing, _)| {
+                    existing.starts_with(keyword) || keyword.starts_with(existing.as_str())
+                });
+            if let Some((existing, name)) = clash {
+                drop(stmt);
+                return Err(StoreError::ShadowedSnippetKeyword {
+                    keyword: keyword.into(),
+                    existing,
+                    name,
+                });
+            }
+        }
         let row = if let Some(id) = id {
             tx.query_row(
                 "UPDATE snippets SET name=?1,body=?2,keyword=?3,group_label=?4,updated_at=unixepoch() WHERE id=?5 RETURNING *",

@@ -18,9 +18,11 @@ pedantic = { level = "warn", priority = -1 }
 
 [dependencies]
 global-hotkey = "0.11"
+libc = "0.2"
 notify = "9"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSImage", "NSGraphics", "NSPasteboard"] }
-objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXValue", "AXError", "AXAttributeConstants", "AXRoleConstants"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGError"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSImage", "NSGraphics", "NSPasteboard", "libc"] }
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXValue", "AXError", "AXAttributeConstants", "AXRoleConstants", "HIServices", "libc"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFBase", "CFRunLoop", "CFMachPort"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGError", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSURL", "NSFileManager", "NSDictionary", "NSArray", "NSError", "NSValue", "NSDate", "NSDateFormatter", "NSFormatter", "NSLocale"] }

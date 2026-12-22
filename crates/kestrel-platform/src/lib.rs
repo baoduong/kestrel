@@ -14,3 +14,7 @@ pub mod clipboard;
 pub mod insertion;
 
 pub mod datetime;
+
+pub mod focus;
+
+pub mod expansion;

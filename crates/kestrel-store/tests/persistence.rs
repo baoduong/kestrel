@@ -193,3 +193,41 @@ fn inaccessible_path_reports_temporary_storage_and_remains_usable() {
     assert_eq!(store.resolve_alias("e").unwrap().as_deref(), Some("editor"));
     assert_eq!(fs::read_to_string(parent).unwrap(), "obstruction");
 }
+
+#[test]
+fn expansion_settings_default_safely_and_survive_reopen() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("kestrel.db");
+    let store = Store::open_at(&path).unwrap();
+
+    // An install nobody has configured must already decline the applications
+    // research found unreliable; this is the property FR-032 depends on.
+    assert!(store.expansion_enabled().unwrap());
+    let shipped = store.expansion_exclusions().unwrap();
+    assert!(shipped.iter().any(|id| id == "com.microsoft.VSCode"));
+    assert_eq!(
+        shipped.len(),
+        kestrel_store::DEFAULT_EXPANSION_EXCLUSIONS.len()
+    );
+
+    store.set_expansion_enabled(false).unwrap();
+    store
+        .set_expansion_exclusions(&["com.example.Editor".to_owned()])
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open_at(&path).unwrap();
+    assert!(!reopened.expansion_enabled().unwrap());
+    assert_eq!(
+        reopened.expansion_exclusions().unwrap(),
+        ["com.example.Editor"]
+    );
+
+    // Clearing the list is a deliberate choice, so the shipped defaults must
+    // not quietly come back and start declining applications again.
+    reopened.set_expansion_exclusions(&[]).unwrap();
+    assert_eq!(
+        reopened.expansion_exclusions().unwrap(),
+        Vec::<String>::new()
+    );
+}
