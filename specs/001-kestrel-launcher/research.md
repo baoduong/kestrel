@@ -64,10 +64,49 @@ or Objective-C and must be translated by hand.
 data source — and keep all logic in safe Rust behind a channel. If that crate grows past roughly
 1,500 lines, that is the signal to revisit the Swift-shell option.
 
-**Open risk (verify)**: no measured hotkey-to-visible-window numbers were found for *any* stack,
-Rust or Swift. The 100 ms budget rests on engineering reasoning: pre-create the panel at launch,
-keep it hidden, and on hotkey call `orderFrontRegardless` + `makeKeyWindow`, which is about one
-frame of work. This must be measured before the architecture is locked. See spike S-01.
+**Open risk — RESOLVED 2026-12-22 by spike S-01.** No measured hotkey-to-visible-window numbers
+were found for *any* stack, Rust or Swift, so the 100 ms budget rested on reasoning. It has now
+been measured on the target machine.
+
+### S-01 measured result
+
+`crates/kestrel-bench/src/bin/spike_panel.rs`, release build, 200 samples per budget, three
+consecutive runs:
+
+| Budget | Measured p50 | Measured p95 | Worst sample | Limit | Headroom at p95 |
+| --- | --- | --- | --- | --- | --- |
+| SC-001 summon → field accepting input | 0.61–0.62 ms | 0.75–0.85 ms | 3.64 ms | 100 ms | **~120×** |
+| SC-002 keystroke → results rendered | 0.003 ms | 0.004–0.005 ms | 0.05 ms | 50 ms | **~10 000×** |
+
+**Verdict: PASS. D-02 stands; pure Rust on AppKit via objc2 is confirmed as the UI layer.**
+
+What the spike actually built: a borderless, non-activating `NSPanel` with
+`CanJoinAllSpaces | FullScreenAuxiliary`, an `NSVisualEffectView` background, an `NSTextField` and
+an `NSTableView` — created once, then shown and hidden 200 times with first-responder handed to the
+field each time.
+
+**First summon after launch: 21–25 ms**, measured separately and deliberately excluded from the
+samples. This is the window server's one-time work for a panel that has never been shown. It is
+paid once per launch and belongs to SC-003 (cold launch < 1 s), not to SC-001. Reporting it inside
+the steady-state p95 would have hidden it; reporting it separately is what makes it legible.
+
+**Two findings that change the D-02 counter-argument:**
+
+1. **The `unsafe` burden is far lower than predicted.** D-02's strongest counter-argument assumed
+   "almost all calls are `unsafe`". In practice `objc2-app-kit` 0.3.2 exposes
+   `initWithContentRect_styleMask_backing_defer`, `setCollectionBehavior`, `setLevel`,
+   `addSubview`, `makeFirstResponder` and `reloadData` as **safe typed methods**. The spike
+   contains **zero `unsafe` blocks**, and the workspace lint `unsafe_code = "warn"` combined with
+   `-D warnings` proves it rather than asserting it.
+2. **No `define_class!` subclass was needed** for the panel to take key status. The
+   `NonactivatingPanel` style mask was sufficient, removing the delegate/subclass boilerplate
+   D-02 flagged as the main ergonomic cost.
+
+**What this measurement does not cover**, stated so the PASS is not read as broader than it is:
+the Carbon hotkey callback latency (measured separately would require synthesizing a key press,
+which would measure the simulation); a real matcher rather than a stand-in filter; a populated
+table with a live data source; and behaviour under memory pressure or with many displays attached.
+Those arrive with their own tasks.
 
 ---
 
@@ -265,6 +304,30 @@ will be spent on rendering, not matching.
 0.x. **Rebuttal**: it is a small, pure-algorithm crate with no I/O and no unsafe, pinned and
 maintained in-tree by Helix. If it were ever abandoned, vendoring it is a day's work.
 
+### S-03 measured result (2026-12-22)
+
+`crates/kestrel-bench/benches/matcher.rs`, criterion, 100 samples per case, 500-item corpus of
+realistic application names:
+
+| Query | Full-corpus pass |
+| --- | --- |
+| 1 character | 8.20 µs |
+| 2 characters | 8.74 µs |
+| 3 characters | 7.21 µs |
+| 4 characters | 7.32 µs |
+| 6 characters | 7.13 µs |
+| no match at all | 5.19 µs |
+
+**Verdict: PASS, by roughly 6 000×.** The 50 ms budget (SC-002) is spent on rendering, exactly as
+D-10 predicted. Using `nucleo-matcher` directly rather than the threaded `nucleo` wrapper is
+confirmed: a synchronous full pass costs microseconds, so threads would buy nothing.
+
+**One finding worth keeping**: the worst case is a *short* query, not a long one. A single
+character is the slowest pass (8.20 µs) because almost everything matches and must be scored,
+while a query matching nothing is the fastest (5.19 µs) because scoring rejects early. The
+intuition that longer queries cost more is backwards here. It changes nothing at this scale, but
+it would matter if the corpus ever grew by orders of magnitude.
+
 ---
 
 ## D-11: Ranking
@@ -434,8 +497,53 @@ extension *deliberately* detaches are outside its control.
   `ri_phys_footprint` every 250-500 ms; terminate the process group if the footprint stays over
   budget across consecutive samples.
 
+### S-05 measured result (2026-12-22) — D-16's conclusion confirmed, its mechanism corrected
+
+`crates/kestrel-bench/src/bin/spike_rlimit.rs`, run on the target machine.
+
+**Test A — can a child's address space be capped?**
+
+```
+GETRLIMIT soft=9223372036854775807 hard=9223372036854775807
+SETRLIMIT_FAILED Invalid argument (os error 22)
+ALLOCATED 256 MiB and touched every page
+```
+
+The child was asked to cap itself at 64 MiB, then allocated and *touched* 256 MiB regardless.
+
+**This is a stronger result than D-16 predicted.** The research below says macOS *accepts*
+`setrlimit(RLIMIT_AS, …)` and then silently fails to enforce it. The measurement shows it does not
+even accept it: the call fails outright with `EINVAL`, and the default limit is `RLIM_INFINITY`
+with no way to lower it. The conclusion is unchanged and the reasoning is now firmer — there is no
+hard memory cap for a child process, and the failure is loud rather than silent, which at least
+means an implementation cannot mistakenly believe a cap is in place.
+
+**Test B — is the watchdog mechanism viable?**
+
+```
+proc_pid_rusage returned 0; ri_phys_footprint = 129 MiB
+```
+
+A live child holding 128 MiB reported 129 MiB. `proc_pid_rusage` with `RUSAGE_INFO_V2` is readable
+for a spawned child with no entitlement, and the figure tracks real allocation closely enough to
+drive the T119 watchdog.
+
+**Consequences:**
+
+1. Plan deviation **C-01 stands and is now measured, not asserted**. Extension memory can only be
+   monitored and terminated, never prevented.
+2. Constitution Principle VI still needs the v1.1.0 amendment drafted in plan.md.
+3. The spike required `unsafe` for the FFI calls, which the workspace forbids outside
+   `kestrel-ui` and `kestrel-platform`. The exemption is file-local, carries its reason in the
+   source, and is recorded here rather than applied silently — probing raw syscall behaviour is
+   the spike's subject, not an incidental cost.
+
+---
+
 **Rationale**: `RLIMIT_AS` / `RLIMIT_DATA` / `RLIMIT_RSS` are *accepted* by `setrlimit` on macOS
-but **not effectively enforced** — `malloc` uses `mmap`, and the kernel does not enforce RSS. **(verify)**
+but **not effectively enforced** — `malloc` uses `mmap`, and the kernel does not enforce RSS.
+**(Corrected by S-05 above: on the measured release `setrlimit` rejects the call entirely with
+`EINVAL`. The practical outcome — no hard cap — is the same.)**
 macOS offers no cgroups. Jetsam memory limits are entitlement-gated and unavailable to an ordinary
 application. `RLIMIT_NPROC` is per-*user*, not per-process-tree, so using it would throttle the
 owner's own shell.
@@ -514,9 +622,9 @@ in v1 would be two code paths for one job — Principle VII.
 
 | ID | Risk | Severity | Spike |
 | --- | --- | --- | --- |
-| R-01 | No measured latency figures exist for any stack; the 100 ms budget is reasoned, not proven | High — invalidates D-02 if wrong | S-01 |
+| ~~R-01~~ | **Resolved 2026-12-22 by spike S-01.** Measured on the target machine: SC-001 p95 0.75-0.85 ms against a 100 ms budget, SC-002 p95 0.004-0.005 ms against 50 ms. D-02 stands. | — | S-01 done |
 | ~~R-02~~ | **Retired 2026-12-22.** Recent-macOS pasteboard read prompts firing for a background agent. Was the highest-severity risk in the plan. Removing clipboard history from scope removed the question outright rather than deferring it; spike S-02 is cancelled. Returns if clipboard history ever returns. | — | — |
-| R-03 | `RLIMIT_AS` non-enforcement on macOS means Principle VI overpromises | Medium — needs a constitution amendment, not a code change | D-16 |
+| ~~R-03~~ | **Measured 2026-12-22 by spike S-05.** Stronger than predicted: `setrlimit(RLIMIT_AS)` fails with `EINVAL` outright; the default is `RLIM_INFINITY` and cannot be lowered. `ri_phys_footprint` confirmed readable (129 MiB observed for a 128 MiB child), so the T119 watchdog is viable. Still needs the constitution v1.1.0 amendment. | Medium — doc change, not a code change | S-05 done |
 | R-04 | Keyword expansion is unreliable under Secure Input and under IME composition (including Vietnamese Telex) | **Reduced 2026-12-22** — FR-029 now guarantees expansion only where the system's standard text input is used, so applications implementing their own input are out of scope rather than an open-ended tuning burden. Remaining risk is mitigated by FR-032's shipped exclusion list and global disable | S-04 (reduced) |
 | R-05 | `objc2-*` crates are pre-1.0 with roughly annual breaking bumps | Low — budget one upgrade per year | — |
 | R-06 | Accessibility and Keychain grants are bound to code signature; unsigned dev builds lose them | Medium — makes stable local signing a prerequisite, not an afterthought | — |

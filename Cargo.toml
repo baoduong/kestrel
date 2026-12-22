@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kestrel-app",
+    "crates/kestrel-ui",
+    "crates/kestrel-core",
+    "crates/kestrel-store",
+    "crates/kestrel-platform",
+    "crates/kestrel-ext",
+    "crates/kestrel-bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+# Kestrel is a keyboard-first macOS launcher. It runs as a background agent and
+# is summoned by a global hotkey. See specs/001-kestrel-launcher/ for the spec,
+# plan and task list that produced this layout.
+#
+# One structural rule, from plan.md: `unsafe` and objc2 live ONLY in kestrel-ui
+# and kestrel-platform. kestrel-core is pure safe Rust with no platform
+# dependency, so the matcher, ranker and calculator are testable without a
+# window server, a running app, or any granted permission.
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Release profile targets the latency budgets in specs/001-kestrel-launcher/plan.md
+# (SC-001 hotkey-to-input < 100 ms p95, SC-002 keystroke-to-results < 50 ms p95).
+# Debug builds are not meaningful for those measurements.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

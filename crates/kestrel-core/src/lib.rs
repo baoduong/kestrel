@@ -1,0 +1,7 @@
+//! Kestrel's logic core: the searchable corpus, fuzzy matching, ranking, and
+//! calculation.
+//!
+//! This crate is deliberately free of platform dependencies. Nothing here may
+//! reference `objc2` or call into macOS, so every rule in it can be tested
+//! without a window server, a running app, or any granted permission. See
+//! `specs/001-kestrel-launcher/plan.md` for why that boundary exists.

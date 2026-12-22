@@ -12,3 +12,13 @@
 .vscode/
 .idea/
 *.swp
+
+# Rust build output
+target/
+*.rs.bk
+*.rlib
+*.prof*
+
+# Build artifacts and local secrets
+*.log
+.env*

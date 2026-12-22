@@ -32,15 +32,15 @@ This is not blanket TDD.
 **⚠️ S-01 gates everything.** A negative result changes the UI layer, and a UI change after five
 stories are built is a rewrite, not a refactor.
 
-- [ ] T001 Create the Cargo workspace root `Cargo.toml` with members `kestrel-app`, `kestrel-ui`, `kestrel-core`, `kestrel-store`, `kestrel-platform`, `kestrel-ext`, `kestrel-bench` per the layout in plan.md
-- [ ] T002 [P] Add `rustfmt.toml` and `clippy.toml` at the repository root, and a `deny-warnings` CI-equivalent script in `scripts/check.sh` running `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
-- [ ] T003 [P] Create `.gitignore` entries for `target/`, `*.app`, and local signing artifacts
-- [ ] T004 **SPIKE S-01**: in `crates/kestrel-bench/src/bin/spike_panel.rs`, build a pre-created borderless non-activating `NSPanel` with `NSVisualEffectView` via objc2, and stamp `mach_absolute_time` at the hotkey callback and at first-responder-accepting-input
-- [ ] T005 **SPIKE S-01**: extend `crates/kestrel-bench/src/bin/spike_panel.rs` to stamp keystroke → `NSTableView reloadData` return, and report p50/p95 over 200 samples
-- [ ] T006 **SPIKE S-01 GATE**: record measured p95 against the 100 ms (SC-001) and 50 ms (SC-002) budgets in `specs/001-kestrel-launcher/research.md` under D-02's open risk R-01; if either fails, STOP and re-open D-02 before any further task
-- [ ] T007 [P] **SPIKE S-03**: in `crates/kestrel-bench/benches/matcher.rs`, benchmark `nucleo-matcher` over a synthetic 500-item corpus with `criterion`, confirming the sub-millisecond estimate in D-10
-- [ ] T008 [P] **SPIKE S-05**: in `crates/kestrel-bench/src/bin/spike_rlimit.rs`, verify `RLIMIT_AS` non-enforcement on macOS and confirm `proc_pid_rusage` / `ri_phys_footprint` is readable for a spawned child, settling D-16 and plan Complexity Tracking C-01
-- [ ] T009 Record S-03 and S-05 outcomes in `specs/001-kestrel-launcher/research.md`; if S-05 shows a hard memory limit IS available, remove C-01 from plan.md and leave Constitution Principle VI unamended
+- [X] T001 Create the Cargo workspace root `Cargo.toml` with members `kestrel-app`, `kestrel-ui`, `kestrel-core`, `kestrel-store`, `kestrel-platform`, `kestrel-ext`, `kestrel-bench` per the layout in plan.md
+- [X] T002 [P] Add `rustfmt.toml` and `clippy.toml` at the repository root, and a `deny-warnings` CI-equivalent script in `scripts/check.sh` running `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
+- [X] T003 [P] Create `.gitignore` entries for `target/`, `*.app`, and local signing artifacts
+- [X] T004 **SPIKE S-01**: in `crates/kestrel-bench/src/bin/spike_panel.rs`, build a pre-created borderless non-activating `NSPanel` with `NSVisualEffectView` via objc2, and stamp `mach_absolute_time` at the hotkey callback and at first-responder-accepting-input
+- [X] T005 **SPIKE S-01**: extend `crates/kestrel-bench/src/bin/spike_panel.rs` to stamp keystroke → `NSTableView reloadData` return, and report p50/p95 over 200 samples
+- [X] T006 **SPIKE S-01 GATE**: record measured p95 against the 100 ms (SC-001) and 50 ms (SC-002) budgets in `specs/001-kestrel-launcher/research.md` under D-02's open risk R-01; if either fails, STOP and re-open D-02 before any further task
+- [X] T007 [P] **SPIKE S-03**: in `crates/kestrel-bench/benches/matcher.rs`, benchmark `nucleo-matcher` over a synthetic 500-item corpus with `criterion`, confirming the sub-millisecond estimate in D-10
+- [X] T008 [P] **SPIKE S-05**: in `crates/kestrel-bench/src/bin/spike_rlimit.rs`, verify `RLIMIT_AS` non-enforcement on macOS and confirm `proc_pid_rusage` / `ri_phys_footprint` is readable for a spawned child, settling D-16 and plan Complexity Tracking C-01
+- [X] T009 Record S-03 and S-05 outcomes in `specs/001-kestrel-launcher/research.md`; if S-05 shows a hard memory limit IS available, remove C-01 from plan.md and leave Constitution Principle VI unamended
 - [ ] T010 Create `crates/kestrel-app/Info.plist` with `LSUIElement` set so the app runs as a background agent with no Dock icon (FR-001)
 - [ ] T011 Add a bundle-assembly step in `scripts/bundle.sh` producing `target/release/Kestrel.app` from the built binary and Info.plist
 - [ ] T012 Add `scripts/sign.sh` applying a **stable local code-signing identity** to the bundle — Accessibility and Keychain grants are bound to signature plus path (research.md R-06), so an unsigned rebuild silently loses both

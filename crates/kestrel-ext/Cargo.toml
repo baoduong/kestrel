@@ -1,0 +1,11 @@
+[package]
+name = "kestrel-ext"
+description = "Extension host: NDJSON protocol, manifest, process supervision, resource limits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+pass-by-value-size-limit = 128
+allow-panic-in-tests = true
+
+# ".." keeps clippy's default list; these are proper nouns, not code identifiers.
+doc-valid-idents = ["AppKit", "SwiftUI", "macOS", ".."]
