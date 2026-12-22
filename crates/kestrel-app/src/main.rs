@@ -1464,6 +1464,51 @@ mod tests {
         assert!(matches!(&found.source, ItemSource::Extension(_)));
     }
 
+    fn catalog_with(extensions: Vec<extensions::Installed>) -> Catalog {
+        let built = items(&[], &[], &[], &extensions, &Exclusions::default());
+        Catalog {
+            corpus: Corpus::try_from(built).expect("corpus"),
+            installed: Vec::new(),
+            snippets: Vec::new(),
+            quicklinks: Vec::new(),
+            extensions,
+            rules: Exclusions::default(),
+        }
+    }
+
+    #[test]
+    fn a_result_row_names_the_extension_that_brought_the_command() {
+        // FR-045 asks for visible attribution. The corpus item carries
+        // ItemSource::Extension, but the owner never sees that — they see
+        // this row, and until it is checked the attribution is a claim.
+        let hello = reference("hello-bash");
+        let expected_name = hello.manifest.name.clone();
+        let cmd = hello.manifest.commands[0].id.clone();
+        let catalog = catalog_with(vec![hello]);
+
+        let id = ItemId::Extension {
+            ext: "dev.example.hello-bash".to_owned(),
+            cmd: cmd.clone(),
+        };
+        let (row, hit) = extension_row(&catalog, &id, &[]).expect("a row for an installed command");
+
+        assert_eq!(row.subtitle.as_deref(), Some(expected_name.as_str()));
+        assert!(matches!(hit, Hit::ExtensionCommand { cmd: got, .. } if got == cmd));
+    }
+
+    #[test]
+    fn a_command_its_manifest_no_longer_declares_produces_no_row() {
+        // An extension can be updated with a command removed while a stale
+        // corpus entry survives. Showing it would offer something that
+        // cannot run.
+        let catalog = catalog_with(vec![reference("hello-bash")]);
+        let id = ItemId::Extension {
+            ext: "dev.example.hello-bash".to_owned(),
+            cmd: "withdrawn".to_owned(),
+        };
+        assert!(extension_row(&catalog, &id, &[]).is_none());
+    }
+
     #[test]
     fn identically_named_commands_from_two_extensions_stay_distinct() {
         // The spec's named edge case. ItemId::Extension carries the owning
