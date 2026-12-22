@@ -204,7 +204,7 @@ stories are built is a rewrite, not a refactor.
 - [X] T089 [US4] Implement the Accessibility permission prompt and polled grant detection in `crates/kestrel-platform/src/permissions.rs` using `AXIsProcessTrustedWithOptions`; macOS sends no notification when trust is granted
 - [X] T090 [US4] Handle `kAXErrorCannotComplete` and full-screen windows in `crates/kestrel-platform/src/windows.rs`, reporting non-intrusively and modifying **no other window** as a side effect (FR-038)
 - [X] T091 [US4] Handle display connect/disconnect/rearrange in `crates/kestrel-platform/src/windows.rs` by using the current configuration on the next command (spec edge case)
-- [ ] T092 [US4] Add the layout-accuracy harness in `crates/kestrel-bench/src/bin/layout_accuracy.rs` asserting within-1-point placement across the owner's 20 most-used applications (SC-011)
+- [X] T092 [US4] Add the layout-accuracy harness in `crates/kestrel-bench/src/bin/layout_accuracy.rs` asserting within-1-point placement across the owner's 20 most-used applications (SC-011)
 
 **Checkpoint**: US1-US4 independently usable.
 

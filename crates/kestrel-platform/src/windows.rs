@@ -14,7 +14,7 @@
 
 use objc2_app_kit::NSScreen;
 use objc2_application_services::{AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
 use objc2_foundation::MainThreadMarker;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -25,6 +25,7 @@ const FOCUSED_WINDOW: &str = "AXFocusedWindow";
 const POSITION: &str = "AXPosition";
 const SIZE: &str = "AXSize";
 const FULL_SCREEN: &str = "AXFullScreen";
+const WINDOWS: &str = "AXWindows";
 
 /// The application was asked something it could not answer. Usually it is
 /// busy, unresponsive, or showing a modal sheet.
@@ -142,6 +143,34 @@ pub fn window_key(window: &AXUIElement) -> u64 {
 
     // SAFETY: an AXUIElement is a CFType, which is what CFHash accepts.
     unsafe { CFHash(std::ptr::from_ref::<AXUIElement>(window).cast()) as u64 }
+}
+
+/// Every window of a running application, in the order it reports them.
+///
+/// Returns nothing without Accessibility, and an empty list for an
+/// application that has no windows, which are different situations with the
+/// same remedy from here.
+#[must_use]
+pub fn application_windows(pid: libc::pid_t) -> Vec<CFRetained<AXUIElement>> {
+    // SAFETY: the caller supplies a pid from NSWorkspace, naming a live
+    // process.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    let Some(windows) = attribute(&app, WINDOWS) else {
+        return Vec::new();
+    };
+    let Ok(windows) = windows.downcast::<CFArray>() else {
+        return Vec::new();
+    };
+
+    (0..windows.count())
+        .filter_map(|index| {
+            // SAFETY: `index` is within the array's reported count.
+            let raw = unsafe { windows.value_at_index(index) };
+            let value =
+                unsafe { CFRetained::retain(NonNull::new(raw.cast_mut())?.cast::<CFType>()) };
+            value.downcast::<AXUIElement>().ok()
+        })
+        .collect()
 }
 
 fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
