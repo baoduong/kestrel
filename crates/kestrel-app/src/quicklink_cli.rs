@@ -14,6 +14,7 @@ kestrel quicklink <command>
 
   list
   add    --name <name> --destination <url-or-path> [--opens-with <bundle-id>]
+  edit   --id <id> [--name <name>] [--destination <url-or-path>] [--opens-with <id>]
   remove --id <id>
 
 A destination is an absolute file path or a URL with a scheme. Put {query}
@@ -32,6 +33,7 @@ pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("list") => list(&store),
         Some("add") => add(&store, &args[1..]),
+        Some("edit") => edit(&store, &args[1..]),
         Some("remove") => remove(&store, &args[1..]),
         _ => {
             println!("{USAGE}");
@@ -93,6 +95,52 @@ fn add(store: &Store, args: &[String]) -> i32 {
     match store.create_quicklink(draft) {
         Ok(link) => {
             println!("Added {} ({})", link.name, link.id);
+            0
+        }
+        Err(error) => {
+            eprintln!("kestrel: {error}");
+            1
+        }
+    }
+}
+
+/// Changes only the fields given, so correcting a name cannot silently drop
+/// the handler the owner chose.
+fn edit(store: &Store, args: &[String]) -> i32 {
+    let Some(id) = flag(args, "--id") else {
+        eprintln!("kestrel: --id is required");
+        return 2;
+    };
+    let existing = match store.quicklink(&id) {
+        Ok(Some(link)) => link,
+        Ok(None) => {
+            eprintln!("kestrel: no Quicklink with id {id}");
+            return 1;
+        }
+        Err(error) => {
+            eprintln!("kestrel: {error}");
+            return 1;
+        }
+    };
+
+    let name = flag(args, "--name").unwrap_or_else(|| existing.name.clone());
+    let destination = flag(args, "--destination").unwrap_or_else(|| existing.destination.clone());
+    // An empty --opens-with clears the preferred handler; omitting it keeps it.
+    let opens_with = match flag(args, "--opens-with") {
+        Some(id) if id.is_empty() => None,
+        Some(id) => Some(id),
+        None => existing.opens_with.clone(),
+    };
+
+    let draft = QuicklinkDraft {
+        name: &name,
+        destination: &destination,
+        opens_with: opens_with.as_deref(),
+    };
+
+    match store.update_quicklink(&id, draft) {
+        Ok(link) => {
+            println!("Edited {} ({})", link.name, link.id);
             0
         }
         Err(error) => {

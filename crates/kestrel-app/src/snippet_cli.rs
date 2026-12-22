@@ -14,8 +14,10 @@ const USAGE: &str = "\
 kestrel snippet <command>
 
   list
-  add    --name <name> --body <body> [--keyword <kw>]
-  remove --id <id>
+  add       --name <name> --body <body> [--keyword <kw>]
+  edit      --id <id> [--name <name>] [--body <body>] [--keyword <kw>]
+  duplicate --id <id>
+  remove    --id <id>
 
 A keyword expands in place as you type it. It needs at least two characters
 and no whitespace, and no two snippets may share one.";
@@ -33,6 +35,8 @@ pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("list") => list(&store),
         Some("add") => add(&mut store, &args[1..]),
+        Some("edit") => edit(&mut store, &args[1..]),
+        Some("duplicate") => duplicate(&store, &args[1..]),
         Some("remove") => remove(&store, &args[1..]),
         _ => {
             println!("{USAGE}");
@@ -92,6 +96,73 @@ fn add(store: &mut Store, args: &[String]) -> i32 {
         }
         // The store names the conflicting snippet rather than surfacing a
         // UNIQUE constraint, which is the whole point of validating here.
+        Err(error) => {
+            eprintln!("kestrel: {error}");
+            1
+        }
+    }
+}
+
+/// Changes only the fields given, so editing a body cannot silently drop a
+/// keyword the owner set earlier.
+fn edit(store: &mut Store, args: &[String]) -> i32 {
+    let Some(id) = flag(args, "--id") else {
+        eprintln!("kestrel: --id is required");
+        return 2;
+    };
+    let existing = match store.snippet(&id) {
+        Ok(Some(snippet)) => snippet,
+        Ok(None) => {
+            eprintln!("kestrel: no snippet with id {id}");
+            return 1;
+        }
+        Err(error) => {
+            eprintln!("kestrel: {error}");
+            return 1;
+        }
+    };
+
+    let name = flag(args, "--name").unwrap_or_else(|| existing.name.clone());
+    let body = flag(args, "--body").unwrap_or_else(|| existing.body.clone());
+    // Passing --keyword with nothing after it clears the keyword; omitting it
+    // keeps whatever was there.
+    let keyword = match flag(args, "--keyword") {
+        Some(keyword) if keyword.is_empty() => None,
+        Some(keyword) => Some(keyword),
+        None => existing.keyword.clone(),
+    };
+
+    let draft = SnippetDraft {
+        name: &name,
+        body: &body,
+        keyword: keyword.as_deref(),
+        group_label: existing.group_label.as_deref(),
+    };
+
+    match store.update_snippet(&id, draft) {
+        Ok(snippet) => {
+            println!("Edited {} ({})", snippet.name, snippet.id);
+            0
+        }
+        Err(error) => {
+            eprintln!("kestrel: {error}");
+            1
+        }
+    }
+}
+
+fn duplicate(store: &Store, args: &[String]) -> i32 {
+    let Some(id) = flag(args, "--id") else {
+        eprintln!("kestrel: --id is required");
+        return 2;
+    };
+    match store.duplicate_snippet(&id) {
+        Ok(snippet) => {
+            // The copy gets no keyword: two snippets cannot share one, and
+            // silently moving it would change what the original expands to.
+            println!("Duplicated as {} ({})", snippet.name, snippet.id);
+            0
+        }
         Err(error) => {
             eprintln!("kestrel: {error}");
             1

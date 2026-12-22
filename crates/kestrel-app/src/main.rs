@@ -363,6 +363,13 @@ fn check_for_updates() -> i32 {
     }
 }
 
+/// Whether the Accessibility prompt has been shown this run.
+///
+/// The prompt opens System Settings, so asking again on every keypress would
+/// bury the owner in windows while they are trying to grant it.
+static ASKED_FOR_ACCESSIBILITY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Polls for another launch asking this one to open.
 ///
 /// Throttled rather than checked every frame: it is a filesystem probe, the
@@ -963,7 +970,17 @@ fn apply_layout(
     mtm: MainThreadMarker,
 ) {
     if !trust.trusted() {
-        eprintln!("kestrel: window management needs Accessibility; grant it in System Settings");
+        // FR-058 asks for the permission at the point the feature is used,
+        // with an explanation. Asked once per run: the prompt opens System
+        // Settings, and a held layout key would otherwise reopen it on every
+        // repeat.
+        if !ASKED_FOR_ACCESSIBILITY.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!(
+                "kestrel: window management needs Accessibility, which lets Kestrel {}",
+                permissions::Permission::Accessibility.enables()
+            );
+            let _ = permissions::request_trust();
+        }
         logging::record(&logging::Event::PermissionDenied(
             logging::Permission::Accessibility,
             logging::GrantFailure::Denied,
