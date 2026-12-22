@@ -876,7 +876,21 @@ fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
 /// cannot be built leaves nothing to search, so that does exit.
 fn open_store_and_catalog() -> (Option<Store>, Catalog) {
     let store = match Store::open() {
-        Ok(store) => Some(store),
+        Ok(store) => {
+            // A store that opened after recovering is not the same as one
+            // that opened normally: the owner's snippets, Quicklinks and
+            // aliases are gone. Saying nothing would let them discover that
+            // by finding an empty list, with no idea why or where the old
+            // file went. Quickstart scenario 3e expects this to be reported.
+            if let Some(recovery) = store.recovery() {
+                eprintln!("kestrel: {recovery}");
+                logging::record(&logging::Event::FeatureFailure(
+                    logging::Feature::Store,
+                    std::io::ErrorKind::InvalidData,
+                ));
+            }
+            Some(store)
+        }
         Err(error) => {
             eprintln!("kestrel: running without learned ranking: {error}");
             logging::record(&logging::Event::FeatureFailure(
