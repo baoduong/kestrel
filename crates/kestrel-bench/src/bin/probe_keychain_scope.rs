@@ -73,6 +73,41 @@ fn main() {
         &mut failures,
     );
 
+    // The per-key path the store actually uses. finish_extension_cleanup
+    // hands a service name already carrying the prefix; the UI strips it so
+    // keychain::remove can put it back. If that round trip is off by
+    // anything, the delete targets a service that does not exist and
+    // reports success — the same silent failure the sweep had.
+    println!("\nThe per-key path, through the same strip-and-rebuild the UI does\n");
+    if let Err(error) = keychain::store(TARGET, "single", "one-key") {
+        eprintln!("could not set up the per-key case: {error}");
+        cleanup();
+        std::process::exit(1);
+    }
+    let prefixed = format!("com.kestrel.ext.{TARGET}");
+    let stripped = prefixed
+        .strip_prefix("com.kestrel.ext.")
+        .unwrap_or(&prefixed);
+    report(
+        "the service name round-trips back to the extension id",
+        stripped == TARGET,
+        &mut failures,
+    );
+    let removed = keychain::remove(stripped, "single");
+    report(
+        "removing one key reports success",
+        removed.is_ok(),
+        &mut failures,
+    );
+    report(
+        "and the key is actually gone",
+        matches!(
+            keychain::read(TARGET, "single"),
+            Err(KeychainError::NotFound)
+        ),
+        &mut failures,
+    );
+
     cleanup();
 
     if failures == 0 {
