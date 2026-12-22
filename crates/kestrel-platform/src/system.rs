@@ -212,6 +212,22 @@ fn eject_volumes() -> Result<(), CommandError> {
     check(&output, Some("Finder"))
 }
 
+/// What to write next, given what `defaults read` printed.
+///
+/// `defaults` prints `1` for a boolean true and `0` for false, but a value
+/// written as a string comes back as `YES` or `TRUE`, and a key that was
+/// never set prints nothing at all on stdout. Reading any of those as "not
+/// showing" is correct except for the true ones, and getting it backwards
+/// inverts a switch the owner can see.
+const fn next_hidden_files_value(stdout: &[u8]) -> &'static str {
+    // A const fn cannot lowercase, so the handful of spellings macOS
+    // actually produces are matched directly.
+    match stdout.trim_ascii() {
+        b"1" | b"TRUE" | b"true" | b"YES" | b"yes" => "FALSE",
+        _ => "TRUE",
+    }
+}
+
 /// Flips Finder's hidden-file setting and restarts Finder so it takes effect.
 ///
 /// Reading the current value first because `defaults` has no toggle, and a
@@ -224,14 +240,7 @@ fn toggle_hidden_files() -> Result<(), CommandError> {
             detail: error.to_string(),
         })?;
 
-    let showing = String::from_utf8_lossy(&current.stdout)
-        .trim()
-        .to_lowercase();
-    let next = if showing == "1" || showing == "true" || showing == "yes" {
-        "FALSE"
-    } else {
-        "TRUE"
-    };
+    let next = next_hidden_files_value(&current.stdout);
 
     let written = Process::new("defaults")
         .args([
@@ -290,6 +299,44 @@ fn quit_all() -> Result<(), CommandError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hidden_files_toggle_reads_what_defaults_actually_prints() {
+        // Measured on this machine: `defaults read com.apple.finder
+        // AppleShowAllFiles` prints `1` when hidden files are shown.
+        assert_eq!(next_hidden_files_value(b"1\n"), "FALSE");
+        assert_eq!(next_hidden_files_value(b"0\n"), "TRUE");
+    }
+
+    #[test]
+    fn a_value_written_as_a_string_is_understood_too() {
+        // defaults returns the spelling it was given, so a key set with
+        // `-string YES` comes back as YES rather than 1.
+        for shown in [&b"TRUE"[..], b"true", b"YES", b"yes"] {
+            assert_eq!(
+                next_hidden_files_value(shown),
+                "FALSE",
+                "{} should count as currently showing",
+                String::from_utf8_lossy(shown)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unset_key_counts_as_not_showing() {
+        // `defaults` writes its complaint to stderr and leaves stdout empty.
+        // Hidden files are not shown by default, so the next value is TRUE.
+        assert_eq!(next_hidden_files_value(b""), "TRUE");
+        assert_eq!(next_hidden_files_value(b"\n"), "TRUE");
+    }
+
+    #[test]
+    fn an_unrecognised_reply_does_not_silently_invert_the_switch() {
+        // Anything unexpected is treated as not showing, which at worst
+        // shows hidden files when they already were. The opposite default
+        // would hide them twice and look like the command did nothing.
+        assert_eq!(next_hidden_files_value(b"maybe"), "TRUE");
+    }
 
     #[test]
     fn every_command_has_a_distinct_id() {
