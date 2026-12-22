@@ -264,6 +264,39 @@ The terminal result is the one that was cheap to get, and it is the expected one
 draws its own text area, reports a role outside the four AppKit text roles, and is therefore
 declined. That is FR-029 behaving as designed rather than a limitation.
 
+**Second measurement, 2026-12-22**, by a throwaway probe that built a real window with an
+`NSTextField` and an `NSSecureTextField`. It settled one point and ruled one out, then was
+deleted: keeping it would have meant allowing `unsafe` in `kestrel-bench`, and it could only have
+re-measured what is written here.
+
+| Observation | Result |
+| --- | --- |
+| A real `NSSecureTextField` raises secure input | yes |
+| A plain `NSTextField` does not | yes |
+| How a standard field is classified | **not answerable by this method** |
+
+Secure input is a system-wide flag, so any process can ask; that point of S-04 is now measured
+rather than assumed, and `insertion::secure_input_active()` agrees with AppKit.
+
+The classification point is the interesting failure. The probe made its own window key, had its
+own text field accept first responder, read its own `AXRole` successfully — and
+`AXFocusedUIElement` on itself still returned nothing. **macOS does not reliably vend a process
+its own accessibility tree.** Every setup step inside the process checked out, so no amount of
+further work inside it would help.
+
+That is a limit of the *test*, not of the classifier: expansion and window management both act on
+some other application, which is the case the classifier is built for and the only case that
+matters. But it does mean the standard-field answer needs two processes, so it stays with the
+points that need a person.
+
+**A correction this produced**: the probe first reported this as a classifier FAIL, and the first
+explanation written down blamed TCC — that `AXIsProcessTrusted` had lied. It had not;
+`accessibility_works()` was added to corroborate the claim with a real query and it passed. The
+claim was true and the query that failed was a different one. Corroborating a permission claim
+with an actual read is kept anyway, because it is strictly better than trusting a claim and costs
+one AX read on a throttled poll — but the reason recorded for it is now the one the evidence
+supports.
+
 **To finish this spike**: run `cargo run --release -p kestrel-bench --bin probe_expansion`, then
 within the 20-second window focus each of the three remaining fields in turn and type, including
 `kestrelprobe` to watch a keyword complete. A non-zero key-event count also settles whether Input

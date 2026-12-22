@@ -34,6 +34,16 @@ pub enum FieldKind {
     Unknown,
 }
 
+/// Classifies the focused field of the frontmost application.
+///
+/// Measured 2026-12-22: this does not answer about the *calling* process.
+/// A probe that made its own window key, accepted its own text field as
+/// first responder, and could read its own `AXRole` still got nothing from
+/// `AXFocusedUIElement` on itself. macOS does not reliably vend a process its
+/// own accessibility tree, and no amount of setup inside that process changes
+/// it. That is not a limitation in practice — expansion and window management
+/// both act on some *other* application — but it does mean this cannot be
+/// tested by one process inspecting itself.
 #[must_use]
 pub fn focused_field() -> FieldKind {
     let Some(pid) = frontmost_pid() else {
@@ -63,6 +73,82 @@ pub fn focused_field() -> FieldKind {
     } else {
         FieldKind::NonStandard
     }
+}
+
+/// Whether the Accessibility API actually answers, rather than merely
+/// claiming to be permitted.
+///
+/// `AXIsProcessTrusted` reports a claim. This asks a question — the frontmost
+/// application's role — and reports whether it was answered. A granted
+/// process answers it; a refused one does not, whatever the claim said.
+///
+/// Gating window management on the claim alone would let the launcher
+/// announce the feature is live and then silently do nothing, which is the
+/// failure mode FR-058 exists to prevent. Corroborating costs one AX read on
+/// a throttled poll.
+#[must_use]
+pub fn accessibility_works() -> bool {
+    let Some(pid) = frontmost_pid() else {
+        // Nothing to ask about. Not evidence either way, so trust the claim
+        // rather than reporting a refusal that was never made.
+        return crate::permissions::is_trusted();
+    };
+
+    // SAFETY: `pid` came from NSWorkspace, so it names a live process.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    attribute(&app, ROLE).is_some()
+}
+
+/// Where the walk to the focused element stopped.
+///
+/// [`FieldKind::Unknown`] collapses three different situations into one
+/// answer, which is correct for deciding whether to expand but useless for
+/// telling an owner what to do about it. This keeps them apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Diagnosis {
+    /// `NSWorkspace` named no frontmost application.
+    NoFrontmostApplication,
+    /// The application has no focused element, or refused to say. Without
+    /// Accessibility this is what a refusal looks like, which is why the
+    /// trust state is carried alongside.
+    NoFocusedElement { trusted: bool },
+    /// Focus exists but is not an accessibility element.
+    FocusedElementIsNotAnElement,
+    /// The element would not report a role.
+    NoRole,
+    /// The walk completed; this is the role it reported.
+    Role(String),
+}
+
+/// Walks to the focused element, reporting where it stopped.
+///
+/// Used by the field probe to tell a missing permission apart from a missing
+/// focus, which the classifier deliberately does not distinguish.
+#[must_use]
+pub fn diagnose() -> Diagnosis {
+    let Some(pid) = frontmost_pid() else {
+        return Diagnosis::NoFrontmostApplication;
+    };
+
+    // SAFETY: `pid` came from NSWorkspace, so it names a live process.
+    let app = unsafe { AXUIElement::new_application(pid) };
+
+    let Some(focused) = attribute(&app, FOCUSED_ELEMENT) else {
+        return Diagnosis::NoFocusedElement {
+            trusted: crate::permissions::is_trusted(),
+        };
+    };
+    let Ok(focused) = focused.downcast::<AXUIElement>() else {
+        return Diagnosis::FocusedElementIsNotAnElement;
+    };
+    let Some(role) = attribute(&focused, ROLE) else {
+        return Diagnosis::NoRole;
+    };
+    let Ok(role) = role.downcast::<CFString>() else {
+        return Diagnosis::NoRole;
+    };
+
+    Diagnosis::Role(role.to_string())
 }
 
 fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {

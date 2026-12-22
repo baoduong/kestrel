@@ -112,8 +112,10 @@ impl Permission {
     #[must_use]
     pub fn state(self) -> State {
         match self {
+            // Corroborated rather than claimed: AXIsProcessTrusted has been
+            // measured returning true in a process whose AX calls then fail.
             Self::Accessibility => {
-                if is_trusted() {
+                if crate::focus::accessibility_works() {
                     State::Granted
                 } else {
                     State::Denied
@@ -236,7 +238,7 @@ impl TrustWatcher {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            trusted: is_trusted(),
+            trusted: crate::focus::accessibility_works(),
             last_checked: Instant::now(),
         }
     }
@@ -257,7 +259,8 @@ impl TrustWatcher {
         }
 
         self.last_checked = Instant::now();
-        self.trusted = is_trusted();
+        // The API's claim is not the question; whether a query answers is.
+        self.trusted = crate::focus::accessibility_works();
         self.trusted
     }
 }
