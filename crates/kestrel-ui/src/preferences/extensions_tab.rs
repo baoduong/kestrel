@@ -87,6 +87,16 @@ pub const fn empty_message() -> &'static str {
      can disable or remove it from this tab."
 }
 
+/// What to say when the list could not be read.
+///
+/// Not "no extensions installed": that is a statement about the owner's
+/// machine, and this is a statement about Kestrel's.
+#[must_use]
+pub const fn unreadable_message() -> &'static str {
+    "Kestrel could not read its list of extensions. They may still be \
+     installed; the database could not be opened."
+}
+
 /// The action the toggle offers for a given extension.
 #[must_use]
 pub const fn toggle_for(enabled: bool) -> Act {
@@ -107,13 +117,29 @@ pub const fn toggle_label(act: Act) -> &'static str {
 pub struct Extensions {
     store: Rc<Store>,
     installed: RefCell<Vec<Extension>>,
+    /// Whether the last read succeeded. An empty list means two different
+    /// things — nothing installed, or nothing readable — and the tab has to
+    /// say which, because "install one from a folder" is useless advice to
+    /// someone whose database will not open.
+    readable: std::cell::Cell<bool>,
 }
 
 impl Extensions {
     #[must_use]
     pub fn new(store: Rc<Store>) -> Self {
-        let installed = RefCell::new(store.list_extensions().unwrap_or_default());
-        Self { store, installed }
+        let read = store.list_extensions();
+        let readable = std::cell::Cell::new(read.is_ok());
+        Self {
+            store,
+            installed: RefCell::new(read.unwrap_or_default()),
+            readable,
+        }
+    }
+
+    /// Whether the installed list could be read at all.
+    #[must_use]
+    pub fn readable(&self) -> bool {
+        self.readable.get()
     }
 
     /// Re-reads the installed list.
@@ -122,8 +148,12 @@ impl Extensions {
     /// tab: showing nothing would read as "you have no extensions", which is
     /// a different and wrong statement.
     pub fn reload(&self) {
-        if let Ok(installed) = self.store.list_extensions() {
-            *self.installed.borrow_mut() = installed;
+        match self.store.list_extensions() {
+            Ok(installed) => {
+                *self.installed.borrow_mut() = installed;
+                self.readable.set(true);
+            }
+            Err(_) => self.readable.set(false),
         }
     }
 
@@ -229,6 +259,25 @@ mod tests {
     fn the_toggle_names_what_pressing_it_does_not_the_current_state() {
         assert_eq!(toggle_label(toggle_for(true)), "Disable");
         assert_eq!(toggle_label(toggle_for(false)), "Enable");
+    }
+
+    #[test]
+    fn an_unreadable_list_is_not_reported_as_an_empty_one() {
+        // Both end up showing no rows. One is a fact about the owner's
+        // machine, the other about Kestrel's, and telling someone whose
+        // database will not open to "install one from a folder" sends them
+        // to fix the wrong thing.
+        let empty = empty_message();
+        let unreadable = unreadable_message();
+        assert_ne!(empty, unreadable);
+        assert!(
+            !unreadable.contains("No extensions installed"),
+            "an unreadable list must not claim the list is empty"
+        );
+        assert!(
+            unreadable.contains("could not read"),
+            "it has to say what actually happened"
+        );
     }
 
     #[test]
@@ -464,13 +513,16 @@ impl ExtensionsSection {
     #[must_use]
     pub fn new(mtm: MainThreadMarker, store: Rc<Store>, width: f64, height: f64) -> Self {
         let extensions = Extensions::new(store);
+        let unreadable = !extensions.readable();
         let empty = extensions.rows().is_empty();
 
         let mut y = height - 40.0;
         let message = widgets::label(
             mtm,
             NSRect::new(NSPoint::new(0.0, y), NSSize::new(width, 40.0)),
-            if empty {
+            if unreadable {
+                unreadable_message()
+            } else if empty {
                 empty_message()
             } else {
                 "Disabling keeps an extension's preferences and saved credentials. \
