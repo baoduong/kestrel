@@ -772,6 +772,33 @@ mitigation is the budget itself being conservative, not the watchdog being fast.
 
 ---
 
+## D-21: SC-006's corpus condition cannot be reproduced — **measured 2026-12-22**
+
+**What SC-006 says**: while idle with a full corpus loaded — at least 300 applications, 100
+commands, and 200 snippets and Quicklinks — resident memory stays under 150 MB.
+
+**What was measured** (`cargo run --release -p kestrel-bench --bin idle`), with the launcher
+padded to 300 applications, 200 snippets and 200 Quicklinks: **19.1 MB peak physical footprint**,
+against a 150 MB limit. The memory criterion holds with roughly eight times the margin.
+
+**What could not be reproduced**: the 100 commands. Kestrel has **nine** system commands — sleep,
+lock screen, empty trash, toggle appearance, toggle hidden files, eject, restart, shut down, quit
+all. There is no source of 91 more until extensions are installed, and an extension's commands
+arrive only with an extension.
+
+**Why this is not "fixed"**: the harness could have been pointed at 91 Quicklinks and told to
+count them as commands, and it was not — it reports `9/100 native commands (command-file links
+are not native commands)` and fails that line rather than passing a fiction. The number being
+asserted is memory, and the corpus is the condition it is asserted under; padding the condition
+with items of the wrong kind would make the measurement describe something that does not exist.
+
+**What this leaves open**: whether 91 additional commands would move 19 MB meaningfully. On the
+measured shape — a command is a short title, a stable id and no body — it plainly would not; the
+200 snippets and 200 Quicklinks carry far more text between them. But that is reasoning, not a
+measurement, and it is recorded as reasoning.
+
+---
+
 ## Summary of open risks
 
 | ID | Risk | Severity | Spike |
