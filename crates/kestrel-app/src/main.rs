@@ -39,6 +39,8 @@ const LIST_HEIGHT: f64 = 348.0;
 
 mod alias_cli;
 mod bus;
+mod extension_cli;
+mod extensions;
 mod logging;
 mod quicklink_cli;
 mod snippet_cli;
@@ -52,6 +54,7 @@ fn main() {
         Some("snippet") => std::process::exit(snippet_cli::run(&args[1..])),
         Some("quicklink") => std::process::exit(quicklink_cli::run(&args[1..])),
         Some("alias") => std::process::exit(alias_cli::run(&args[1..])),
+        Some("extension") => std::process::exit(extension_cli::run(&args[1..])),
         Some("update") => std::process::exit(check_for_updates()),
         _ => {}
     }
@@ -81,6 +84,13 @@ fn main() {
         eprintln!("kestrel: not rescanning applications in the background");
     }
     let mut scanner = scanner;
+
+    // Extensions run on their own worker with their own runtime; a refusal
+    // to start costs extensions alone (Principle V).
+    let runner = extensions::Runner::start();
+    if runner.is_none() {
+        eprintln!("kestrel: extension commands are unavailable in this session");
+    }
 
     let watcher = AppWatcher::start();
     if watcher.is_none() {
@@ -133,6 +143,13 @@ fn main() {
             scanner.request();
         }
 
+        // An extension answered. Shown only while the panel is open and
+        // still waiting: a result arriving after the owner moved on has
+        // nowhere to go and nothing to say.
+        if let Some((command, finished)) = runner.as_ref().and_then(extensions::Runner::take) {
+            surface.show_extension_result(&command, &finished);
+        }
+
         // Applied only while hidden: the owner cannot see the corpus change
         // under a query they are part way through typing.
         if !surface.open
@@ -162,7 +179,7 @@ fn main() {
             surface.refresh(&catalog, store.as_ref());
         }
 
-        surface.handle_keys(&catalog, &mut store);
+        surface.handle_keys(&catalog, &mut store, runner.as_ref());
     }
 }
 
@@ -177,6 +194,7 @@ struct Catalog {
     installed: Vec<App>,
     snippets: Vec<kestrel_store::Snippet>,
     quicklinks: Vec<kestrel_store::Quicklink>,
+    extensions: Vec<extensions::Installed>,
     rules: Exclusions,
 }
 
@@ -186,12 +204,21 @@ impl Catalog {
         let installed = apps::discover();
         let snippets = load_snippets(store);
         let quicklinks = load_quicklinks(store);
-        let corpus = Corpus::try_from(items(&installed, &snippets, &quicklinks, &rules)).ok()?;
+        let extensions = extensions::load(store);
+        let corpus = Corpus::try_from(items(
+            &installed,
+            &snippets,
+            &quicklinks,
+            &extensions,
+            &rules,
+        ))
+        .ok()?;
         Some(Self {
             corpus,
             installed,
             snippets,
             quicklinks,
+            extensions,
             rules,
         })
     }
@@ -200,10 +227,12 @@ impl Catalog {
         self.installed = installed;
         self.snippets = load_snippets(store);
         self.quicklinks = load_quicklinks(store);
+        self.extensions = extensions::load(store);
         if let Ok(rebuilt) = Corpus::try_from(items(
             &self.installed,
             &self.snippets,
             &self.quicklinks,
+            &self.extensions,
             &self.rules,
         )) {
             self.corpus = rebuilt;
@@ -227,6 +256,7 @@ enum Hit {
     Snippet { id: String },
     SystemCommand(system::Command),
     Quicklink { id: String },
+    ExtensionCommand { ext: String, cmd: String },
 }
 
 /// What activating a row asked for.
@@ -238,12 +268,16 @@ enum Activation {
     /// The Quicklink has a `{query}` placeholder, so it needs an argument
     /// before it can run (FR-044).
     NeedsArgument(String),
+    /// An extension command, which runs off the interaction path because
+    /// nobody knows how long someone else's program takes.
+    RunExtension { ext: String, cmd: String },
 }
 
 fn items(
     installed: &[App],
     snippets: &[kestrel_store::Snippet],
     quicklinks: &[kestrel_store::Quicklink],
+    extensions: &[extensions::Installed],
     rules: &Exclusions,
 ) -> Vec<SearchableItem> {
     use kestrel_core::corpus::{Action, IconRef, ItemSource};
@@ -298,7 +332,21 @@ fn items(
         actions: vec![Action::Open],
     });
 
-    apps.chain(snippets).chain(commands).chain(links).collect()
+    // FR-045: an extension's commands sit alongside the built-in ones,
+    // attributed to the extension that brought them.
+    let extension_commands =
+        extensions.iter().flat_map(|extension| {
+            let id = extension.manifest.id.clone();
+            extension.manifest.commands.iter().map(move |command| {
+                SearchableItem::extension_command(&id, &command.id, &command.title)
+            })
+        });
+
+    apps.chain(snippets)
+        .chain(commands)
+        .chain(links)
+        .chain(extension_commands)
+        .collect()
 }
 
 /// Quicklinks the owner has saved. A store that will not read them costs the
@@ -443,6 +491,9 @@ struct Surface {
     open: bool,
     gate: Option<(Confirmation, system::Command)>,
     awaiting: Option<String>,
+    /// An extension command is in flight, so an arriving result belongs on
+    /// screen rather than being dropped into a closed panel.
+    awaiting_extension: bool,
 }
 
 impl Surface {
@@ -457,6 +508,7 @@ impl Surface {
             open: false,
             gate: None,
             awaiting: None,
+            awaiting_extension: false,
         }
     }
 
@@ -474,10 +526,16 @@ impl Surface {
         self.open = false;
         self.gate = None;
         self.awaiting = None;
+        self.awaiting_extension = false;
     }
 
     /// Runs every key pressed since the last turn.
-    fn handle_keys(&mut self, catalog: &Catalog, store: &mut Option<Store>) {
+    fn handle_keys(
+        &mut self,
+        catalog: &Catalog,
+        store: &mut Option<Store>,
+        runner: Option<&extensions::Runner>,
+    ) {
         for command in self.field.take_commands() {
             // A destructive command holds the panel open behind its gate, so
             // keys go there until it is answered.
@@ -514,9 +572,83 @@ impl Surface {
                         self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
                     }
                     Activation::NeedsArgument(id) => self.await_argument(&id, catalog),
+                    Activation::RunExtension { ext, cmd } => {
+                        self.start_extension(catalog, runner, &ext, &cmd);
+                    }
                 },
             }
         }
+    }
+
+    /// Hands a command to the extension worker and says so.
+    ///
+    /// The panel stays open: somebody else's program is running and the
+    /// owner has nothing to look at until it answers. Closing would hide the
+    /// only place its result can appear.
+    fn start_extension(
+        &mut self,
+        catalog: &Catalog,
+        runner: Option<&extensions::Runner>,
+        ext: &str,
+        cmd: &str,
+    ) {
+        let Some(runner) = runner else {
+            self.show_message("Extensions are not running in this session.");
+            return;
+        };
+        let Some(installed) = catalog
+            .extensions
+            .iter()
+            .find(|installed| installed.manifest.id == ext)
+        else {
+            return;
+        };
+
+        runner.run(installed, cmd);
+        self.awaiting_extension = true;
+        self.show_message(&format!("Running {}…", installed.manifest.name));
+    }
+
+    /// Puts a finished extension command on screen.
+    fn show_extension_result(&mut self, command: &str, finished: &extensions::Finished) {
+        if !self.open || !self.awaiting_extension {
+            return;
+        }
+        self.awaiting_extension = false;
+
+        match finished {
+            extensions::Finished::Items(titles) if titles.is_empty() => {
+                self.show_message(&format!("{command} returned nothing"));
+            }
+            extensions::Finished::Items(titles) => {
+                let rows: Vec<Row> = titles
+                    .iter()
+                    .take(VISIBLE_ROWS)
+                    .map(|title| Row {
+                        title: title.clone(),
+                        subtitle: None,
+                        highlights: Vec::new(),
+                        icon_path: None,
+                    })
+                    .collect();
+                self.list.set_rows(&rows);
+            }
+            // FR-047 asks for an actionable error rather than silence; the
+            // supervisor's own wording already names what went wrong.
+            extensions::Finished::Failed(reason) => {
+                self.show_message(&format!("{command}: {reason}"));
+            }
+        }
+    }
+
+    /// Replaces the rows with a single line of text.
+    fn show_message(&mut self, message: &str) {
+        self.list.set_rows(&[Row {
+            title: message.to_owned(),
+            subtitle: None,
+            highlights: Vec::new(),
+            icon_path: None,
+        }]);
     }
 
     /// Switches the panel into argument entry for a Quicklink.
@@ -593,6 +725,12 @@ impl Surface {
                 run_system_command(*command);
                 return Activation::Done;
             }
+            Hit::ExtensionCommand { ext, cmd } => {
+                return Activation::RunExtension {
+                    ext: ext.clone(),
+                    cmd: cmd.clone(),
+                };
+            }
             Hit::Quicklink { id } => {
                 let Some(link) = catalog.quicklinks.iter().find(|l| &l.id == id) else {
                     return Activation::Done;
@@ -643,6 +781,38 @@ impl Surface {
     }
 }
 
+/// The row for an extension command, attributed to the extension that
+/// brought it (FR-045), or nothing if the manifest no longer declares it.
+fn extension_row(catalog: &Catalog, id: &ItemId, indices: &[u32]) -> Option<(Row, Hit)> {
+    let ItemId::Extension { ext, cmd } = id else {
+        return None;
+    };
+    let installed = catalog
+        .extensions
+        .iter()
+        .find(|installed| &installed.manifest.id == ext)?;
+    let command = installed
+        .manifest
+        .commands
+        .iter()
+        .find(|declared| &declared.id == cmd)?;
+
+    Some((
+        Row {
+            title: command.title.clone(),
+            // Named so a result is never mistaken for one the launcher itself
+            // provides.
+            subtitle: Some(installed.manifest.name.clone()),
+            highlights: indices.to_vec(),
+            icon_path: None,
+        },
+        Hit::ExtensionCommand {
+            ext: ext.clone(),
+            cmd: cmd.clone(),
+        },
+    ))
+}
+
 fn render(
     matcher: &mut Matcher,
     field: &QueryField,
@@ -688,6 +858,12 @@ fn render(
                 icon_path: None,
             });
             shown.push(Hit::Snippet { id: id.clone() });
+            continue;
+        }
+
+        if let Some((row, hit)) = extension_row(catalog, &result.item_id, &result.indices) {
+            rows.push(row);
+            shown.push(hit);
             continue;
         }
 
@@ -1255,4 +1431,59 @@ fn now_seconds() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kestrel_core::corpus::ItemSource;
+
+    fn reference(name: &str) -> extensions::Installed {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../examples/extensions/{name}"));
+        extensions::Installed {
+            manifest: extensions::read_manifest(&root).expect("reference manifest"),
+            root,
+        }
+    }
+
+    #[test]
+    fn an_installed_extensions_commands_reach_the_corpus() {
+        // FR-045: without this, search lists applications and snippets while
+        // an installed extension's commands are nowhere, which is how the
+        // whole of US6 stayed unreachable.
+        let hello = reference("hello-bash");
+        let expected = hello.manifest.commands[0].id.clone();
+        let built = items(&[], &[], &[], &[hello], &Exclusions::default());
+
+        let found = built
+            .iter()
+            .find(|item| matches!(&item.id, ItemId::Extension { cmd, .. } if cmd == &expected))
+            .expect("the command should be in the corpus");
+
+        assert!(matches!(&found.source, ItemSource::Extension(_)));
+    }
+
+    #[test]
+    fn identically_named_commands_from_two_extensions_stay_distinct() {
+        // The spec's named edge case. ItemId::Extension carries the owning
+        // extension, so one cannot shadow the other.
+        let bash = reference("hello-bash");
+        let python = reference("hello-python");
+        assert_eq!(
+            bash.manifest.commands[0].id, python.manifest.commands[0].id,
+            "the references share a command name, which is what makes this a test"
+        );
+
+        let built = items(&[], &[], &[], &[bash, python], &Exclusions::default());
+        // Filtered because items() also carries the built-in system commands,
+        // which have nothing to do with what this is testing.
+        let ids: Vec<&ItemId> = built
+            .iter()
+            .map(|item| &item.id)
+            .filter(|id| matches!(id, ItemId::Extension { .. }))
+            .collect();
+        assert_eq!(ids.len(), 2, "both commands should survive");
+        assert_ne!(ids[0], ids[1], "they must not collapse into one id");
+    }
 }

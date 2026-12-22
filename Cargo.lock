@@ -581,6 +581,7 @@ version = "0.1.0"
 dependencies = [
  "global-hotkey",
  "kestrel-core",
+ "kestrel-ext",
  "kestrel-platform",
  "kestrel-store",
  "kestrel-ui",
@@ -589,6 +590,7 @@ dependencies = [
  "objc2-foundation",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

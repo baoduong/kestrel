@@ -61,7 +61,7 @@ stories are built is a rewrite, not a refactor.
 - [X] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
 - [X] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
 - [X] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
-- [ ] T148 **Found 2026-12-22 by audit; no task owned this.** Surface and run installed extension
+- [X] T148 **Found 2026-12-22 by audit; no task owned this.** Surface and run installed extension
   commands in the launcher (FR-045, FR-046, FR-047). US6 built the manifest, protocol, supervisor,
   limits, store, install flow and preferences tab, and T127 correctly added
   `SearchableItem::extension_command` in `kestrel-core`. Nothing in `kestrel-app` calls it:
@@ -74,8 +74,15 @@ stories are built is a rewrite, not a refactor.
   - **Scope**: load each enabled extension's manifest from its `install_path`; build items with
     `SearchableItem::extension_command`; add `Hit::ExtensionCommand`; run the chosen command
     through `Supervisor` off the interaction path; show its items, and its errors, in the panel.
-  - **Do not land half of it.** Showing commands that do nothing when activated satisfies FR-045
-    on paper while lying to the owner, which is worse than not showing them.
+  - **Done 2026-12-22, whole.** `kestrel-app/src/extensions.rs` loads each enabled extension's
+    manifest and runs commands on a worker owning its own tokio runtime and `Supervisor`, the
+    `bus.rs` shape. `Catalog` carries them, `items()` builds them with
+    `SearchableItem::extension_command`, rows name the owning extension, and results come back
+    into the panel. `kestrel extension install|list|enable|disable|remove` was added because
+    nothing could install one — the reason US6 had never been exercised outside its own tests.
+  - Verified end to end rather than by compiling: the launcher drives the bash reference
+    extension through the protocol and gets `Xin chào Việt Nam!` back, and the test was proven
+    to fail by sending a command name the manifest does not declare.
 
 - [ ] T019 Define the `Platform` traits in `crates/kestrel-platform/src/lib.rs` — one per subsystem (hotkey, apps, clipboard, windows, insertion, spotlight, keychain, permissions) — so integration tests can substitute fakes
   - **Deferred 2026-12-22, deliberately.** The stated purpose is "so integration tests can
