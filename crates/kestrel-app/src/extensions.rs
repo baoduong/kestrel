@@ -62,8 +62,18 @@ pub fn load(store: Option<&Store>) -> Vec<Installed> {
     let Some(store) = store else {
         return Vec::new();
     };
-    let Ok(rows) = store.list_extensions() else {
-        return Vec::new();
+    let rows = match store.list_extensions() {
+        Ok(rows) => rows,
+        Err(error) => {
+            // Silence here looks exactly like having installed nothing, and
+            // the owner would never think to check (FR-065).
+            eprintln!("kestrel: extensions are unavailable this session: {error}");
+            crate::logging::record(&crate::logging::Event::FeatureFailure(
+                crate::logging::Feature::Extensions,
+                std::io::ErrorKind::Other,
+            ));
+            return Vec::new();
+        }
     };
 
     rows.into_iter()

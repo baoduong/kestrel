@@ -349,20 +349,47 @@ fn items(
         .collect()
 }
 
-/// Quicklinks the owner has saved. A store that will not read them costs the
-/// feature, never the launcher.
+/// Quicklinks the owner has saved.
+///
+/// A store that will not read them costs the feature and not the launcher,
+/// but the loss is reported rather than swallowed: a search with no
+/// Quicklinks in it is indistinguishable from having saved none, and the
+/// owner would have no reason to look further (FR-065).
 fn load_quicklinks(store: Option<&Store>) -> Vec<kestrel_store::Quicklink> {
-    store
-        .map(|s| s.list_quicklinks().unwrap_or_default())
-        .unwrap_or_default()
+    let Some(store) = store else {
+        return Vec::new();
+    };
+    report_lost(store.list_quicklinks(), logging::Feature::Quicklinks)
 }
 
-/// Snippets the owner has saved. A store that will not read them costs the
-/// feature, never the launcher.
+/// Snippets the owner has saved. Reported on failure, for the same reason as
+/// Quicklinks above.
 fn load_snippets(store: Option<&Store>) -> Vec<kestrel_store::Snippet> {
-    store
-        .map(|s| s.list_snippets().unwrap_or_default())
-        .unwrap_or_default()
+    let Some(store) = store else {
+        return Vec::new();
+    };
+    report_lost(store.list_snippets(), logging::Feature::Snippets)
+}
+
+/// Unwraps a list the launcher can live without, saying so when it is gone.
+///
+/// Returning empty is the right behaviour; doing it quietly is not. Whatever
+/// vanished was the owner's, and nothing else will mention it.
+fn report_lost<T>(
+    read: Result<Vec<T>, kestrel_store::StoreError>,
+    feature: logging::Feature,
+) -> Vec<T> {
+    match read {
+        Ok(items) => items,
+        Err(error) => {
+            eprintln!("kestrel: {feature:?} are unavailable this session: {error}");
+            logging::record(&logging::Event::FeatureFailure(
+                feature,
+                std::io::ErrorKind::Other,
+            ));
+            Vec::new()
+        }
+    }
 }
 
 /// One line of a snippet body, for the result row.
