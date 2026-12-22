@@ -6,11 +6,14 @@
 
 use std::rc::Rc;
 
+use kestrel_platform::login_item::{self, RegistrationStatus};
 use kestrel_store::Store;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSButton, NSPopUpButton, NSTextField, NSView};
+use objc2_app_kit::{
+    NSButton, NSControlStateValueOff, NSControlStateValueOn, NSPopUpButton, NSTextField, NSView,
+};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 
 use super::state::{self, AppearanceMode, ResultLimit};
@@ -22,7 +25,36 @@ struct ControllerState {
     store: Rc<Store>,
     appearance_popup: Retained<NSPopUpButton>,
     result_limit_popup: Retained<NSPopUpButton>,
+    login_checkbox: Retained<NSButton>,
     status: Retained<NSTextField>,
+}
+
+/// Whether the box should be ticked for a given registration status.
+///
+/// Only `Enabled` counts. `RequiresApproval` means macOS is waiting for the
+/// owner to allow it in System Settings, so showing it as on would claim
+/// something that has not happened yet.
+#[must_use]
+pub const fn starts_at_login(status: &RegistrationStatus) -> bool {
+    matches!(status, RegistrationStatus::Enabled)
+}
+
+/// What to tell the owner after asking macOS to change the setting.
+///
+/// A registration that needs approval is not a failure and not a success:
+/// the switch is set and macOS will ask. Saying "saved" would be wrong and
+/// saying "failed" would be worse.
+#[must_use]
+pub fn login_message(wanted: bool, now: &RegistrationStatus) -> &'static str {
+    match (wanted, now) {
+        (true, RegistrationStatus::Enabled) => "starts at login",
+        (true, RegistrationStatus::RequiresApproval) => {
+            "allow Kestrel in System Settings > General > Login Items"
+        }
+        (true, _) => "could not be set to start at login",
+        (false, RegistrationStatus::Enabled) => "could not be stopped from starting at login",
+        (false, _) => "does not start at login",
+    }
 }
 
 define_class!(
@@ -56,11 +88,21 @@ impl GeneralTabController {
         let limit =
             u8::try_from(limit_index + 1).map_or(ResultLimit::DEFAULT, ResultLimit::clamped);
 
+        // Asked for before the status is read back, because the answer to
+        // "did it take?" is the status afterwards, not what was requested.
+        let wanted = state.login_checkbox.state() == NSControlStateValueOn;
+        let _ = if wanted {
+            login_item::register()
+        } else {
+            login_item::unregister()
+        };
+        let login = login_message(wanted, &login_item::status());
+
         let result = state::write_appearance(&state.store, mode)
             .and_then(|()| state::write_result_limit(&state.store, limit));
         let message = match result {
             Ok(()) => format!(
-                "Saved: {} appearance, {} results",
+                "Saved: {} appearance, {} results, {login}",
                 mode.label(),
                 limit.get()
             ),
@@ -72,10 +114,33 @@ impl GeneralTabController {
     }
 }
 
+/// The start-at-login box, ticked to match what macOS currently reports.
+///
+/// FR-059 says Kestrel starts at login "when the user enables that option".
+/// Until this existed there was no option to enable: the platform call was
+/// written and nothing in the application reached it.
+fn login_box(mtm: MainThreadMarker, y: f64, width: f64) -> Retained<NSButton> {
+    let box_ = widgets::checkbox(
+        mtm,
+        NSRect::new(
+            NSPoint::new(0.0, y),
+            NSSize::new(width, widgets::ROW_HEIGHT),
+        ),
+        "Start Kestrel at login",
+    );
+    box_.setState(if starts_at_login(&login_item::status()) {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
+    });
+    box_
+}
+
 pub struct GeneralSection {
     pub view: Retained<NSView>,
     pub appearance_popup: Retained<NSPopUpButton>,
     pub result_limit_popup: Retained<NSPopUpButton>,
+    pub login_checkbox: Retained<NSButton>,
     pub apply_button: Retained<NSButton>,
     #[expect(
         dead_code,
@@ -121,6 +186,9 @@ impl GeneralSection {
         result_limit_popup.selectItemAtIndex(isize::from(current_limit) - 1);
         y += widgets::ROW_HEIGHT + ROW_GAP;
 
+        let login_checkbox = login_box(mtm, y, width);
+        y += widgets::ROW_HEIGHT + ROW_GAP;
+
         let apply_button = widgets::push_button(
             mtm,
             NSRect::new(
@@ -155,6 +223,7 @@ impl GeneralSection {
             container.addSubview(view);
         }
         container.addSubview(&apply_button);
+        container.addSubview(&login_checkbox);
         container.addSubview(&result_limit_popup);
         container.addSubview(&appearance_popup);
 
@@ -162,6 +231,7 @@ impl GeneralSection {
             store,
             appearance_popup: appearance_popup.clone(),
             result_limit_popup: result_limit_popup.clone(),
+            login_checkbox: login_checkbox.clone(),
             status: status.clone(),
         });
         let controller: Retained<GeneralTabController> =
@@ -181,8 +251,64 @@ impl GeneralSection {
             view: container,
             appearance_popup,
             result_limit_popup,
+            login_checkbox,
             apply_button,
             controller,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_enabled_registration_shows_the_box_as_ticked() {
+        assert!(starts_at_login(&RegistrationStatus::Enabled));
+        for other in [
+            RegistrationStatus::NotRegistered,
+            RegistrationStatus::NotFound,
+            RegistrationStatus::Unknown(7),
+        ] {
+            assert!(!starts_at_login(&other), "{other:?} is not enabled");
+        }
+    }
+
+    #[test]
+    fn awaiting_approval_is_not_shown_as_already_on() {
+        // macOS is still waiting for the owner to allow it. A ticked box
+        // would claim something that has not happened.
+        assert!(!starts_at_login(&RegistrationStatus::RequiresApproval));
+    }
+
+    #[test]
+    fn awaiting_approval_says_where_to_go_rather_than_claiming_success() {
+        let message = login_message(true, &RegistrationStatus::RequiresApproval);
+        assert!(message.contains("System Settings"));
+        assert!(!message.contains("starts at login"));
+    }
+
+    #[test]
+    fn a_request_that_did_not_take_is_not_reported_as_saved() {
+        assert_eq!(
+            login_message(true, &RegistrationStatus::NotRegistered),
+            "could not be set to start at login"
+        );
+        assert_eq!(
+            login_message(false, &RegistrationStatus::Enabled),
+            "could not be stopped from starting at login"
+        );
+    }
+
+    #[test]
+    fn the_ordinary_outcomes_read_plainly() {
+        assert_eq!(
+            login_message(true, &RegistrationStatus::Enabled),
+            "starts at login"
+        );
+        assert_eq!(
+            login_message(false, &RegistrationStatus::NotRegistered),
+            "does not start at login"
+        );
     }
 }

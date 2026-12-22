@@ -252,6 +252,7 @@ impl PreferencesWindow {
         chain_key_views(&[
             &general.appearance_popup,
             &general.result_limit_popup,
+            &general.login_checkbox,
             &general.apply_button,
         ]);
 

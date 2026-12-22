@@ -322,6 +322,12 @@ stories are built is a rewrite, not a refactor.
     repeats when held, and `confirm.rs` exists because a destructive action reachable by
     pressing one control twice is reachable by accident.
 - [X] T134 [P] Implement start-at-login in `crates/kestrel-platform/src/login_item.rs` (FR-059)
+  - **Written but unreachable until 2026-12-22.** `login_item::register`/`unregister` were
+    implemented and marked done, and nothing in the application ever called them: the
+    preferences window had no control, so FR-059's "when the user enables that option" had no
+    option to enable. Same shape as the Extensions placeholder — code present, owner unable to
+    reach it. A checkbox now sits in the General tab, in the key view chain, and reports what
+    macOS says back rather than what was asked for.
 - [X] T135 [P] Implement file search via the `MDQuery` C API in `crates/kestrel-platform/src/spotlight.rs` as a distinct explicitly-invoked mode, so file results never crowd out applications and commands in the default query (FR-013)
 - [X] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
 - [X] T137 Design the Spotlight-disabled empty state in `crates/kestrel-ui/src/result_list.rs`; the index can be disabled per volume, so this must be designed rather than assumed away (research.md D-07)
