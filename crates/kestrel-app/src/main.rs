@@ -37,6 +37,7 @@ const TICK: Duration = Duration::from_millis(40);
 const PANEL_WIDTH: f64 = 680.0;
 const LIST_HEIGHT: f64 = 348.0;
 
+mod alias_cli;
 mod bus;
 mod logging;
 mod quicklink_cli;
@@ -50,6 +51,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("snippet") => std::process::exit(snippet_cli::run(&args[1..])),
         Some("quicklink") => std::process::exit(quicklink_cli::run(&args[1..])),
+        Some("alias") => std::process::exit(alias_cli::run(&args[1..])),
         Some("update") => std::process::exit(check_for_updates()),
         _ => {}
     }

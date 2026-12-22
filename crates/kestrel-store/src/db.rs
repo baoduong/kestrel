@@ -24,6 +24,8 @@ pub enum StoreError {
     InvalidAlias,
     #[error("alias already exists: {0}")]
     DuplicateAlias(String),
+    #[error("no alias called '{0}'")]
+    UnknownAlias(String),
     #[error("enter a non-empty snippet name")]
     InvalidSnippetName,
     #[error("a snippet keyword must contain at least two characters and no whitespace")]

@@ -231,3 +231,41 @@ fn expansion_settings_default_safely_and_survive_reopen() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn aliases_can_be_listed_and_removed_by_the_name_they_were_given() {
+    let dir = tempdir().unwrap();
+    let store = Store::open_at(dir.path().join("kestrel.db")).unwrap();
+
+    store.add_alias("Mail", "com.apple.mail").unwrap();
+    store.add_alias("Straße", "com.example.street").unwrap();
+
+    // Stored folded, which is also the form that matches what is typed.
+    assert_eq!(
+        store.list_aliases().unwrap(),
+        [
+            ("mail".to_owned(), "com.apple.mail".to_owned()),
+            ("strasse".to_owned(), "com.example.street".to_owned()),
+        ]
+    );
+
+    // Removal folds too, so an alias goes away when named the way it was
+    // assigned rather than the way it ended up stored.
+    store.remove_alias("STRASSE").unwrap();
+    assert_eq!(
+        store.list_aliases().unwrap(),
+        [("mail".to_owned(), "com.apple.mail".to_owned())]
+    );
+}
+
+#[test]
+fn removing_an_alias_that_was_never_assigned_says_so() {
+    let dir = tempdir().unwrap();
+    let store = Store::open_at(dir.path().join("kestrel.db")).unwrap();
+    // Reporting success would tell the owner something was removed when
+    // nothing was, and they would stop looking for why it still matches.
+    assert!(matches!(
+        store.remove_alias("absent"),
+        Err(StoreError::UnknownAlias(_))
+    ));
+}

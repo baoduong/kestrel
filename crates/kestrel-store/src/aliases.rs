@@ -25,6 +25,40 @@ impl Store {
         Ok(())
     }
 
+    /// Every alias the owner has assigned, with what it points at.
+    ///
+    /// Returned in the folded form they are stored in, which is also the form
+    /// that matches what the owner types.
+    ///
+    /// # Errors
+    /// Returns a database error if the aliases cannot be read.
+    pub fn list_aliases(&self) -> Result<Vec<(String, String)>, StoreError> {
+        Ok(self
+            .conn
+            .prepare("SELECT alias, item_id FROM aliases ORDER BY alias")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Removes an alias.
+    ///
+    /// Folded before lookup, so an alias can be removed by typing it the way
+    /// it was assigned rather than the way it was stored.
+    ///
+    /// # Errors
+    /// Reports a missing alias, and database errors.
+    pub fn remove_alias(&self, alias: &str) -> Result<(), StoreError> {
+        let folded = default_case_fold_str(alias);
+        if self
+            .conn
+            .execute("DELETE FROM aliases WHERE alias=?1", [&folded])?
+            == 0
+        {
+            return Err(StoreError::UnknownAlias(alias.into()));
+        }
+        Ok(())
+    }
+
     /// # Errors
     /// Returns a database error if the alias cannot be read.
     pub fn resolve_alias(&self, alias: &str) -> Result<Option<String>, StoreError> {
