@@ -37,6 +37,7 @@ const TICK: Duration = Duration::from_millis(40);
 const PANEL_WIDTH: f64 = 680.0;
 const LIST_HEIGHT: f64 = 348.0;
 
+mod bus;
 mod logging;
 mod quicklink_cli;
 mod snippet_cli;
@@ -73,6 +74,12 @@ fn main() {
 
     // A failed watch costs live updates, never the launcher: the owner would
     // need a restart to see a newly installed application, nothing worse.
+    let scanner = bus::Scanner::start();
+    if scanner.is_none() {
+        eprintln!("kestrel: not rescanning applications in the background");
+    }
+    let mut scanner = scanner;
+
     let watcher = AppWatcher::start();
     if watcher.is_none() {
         eprintln!("kestrel: not watching for new applications; restart to pick them up");
@@ -115,8 +122,21 @@ fn main() {
         // Rescan only while the panel is hidden. A directory walk during a
         // summon would land straight on the interaction path that SC-002
         // constrains, and the owner cannot see a corpus change mid-query.
-        if !surface.open && watcher.as_ref().is_some_and(AppWatcher::take_stale) {
-            catalog.reload(store.as_ref());
+        // Ask off-thread rather than walking the directories here: the scan
+        // costs up to half a second and SC-002 gives the whole interaction
+        // path 50 ms.
+        if watcher.as_ref().is_some_and(AppWatcher::take_stale)
+            && let Some(scanner) = scanner.as_mut()
+        {
+            scanner.request();
+        }
+
+        // Applied only while hidden: the owner cannot see the corpus change
+        // under a query they are part way through typing.
+        if !surface.open
+            && let Some(installed) = scanner.as_mut().and_then(bus::Scanner::take)
+        {
+            catalog.adopt(installed, store.as_ref());
             expansion::set_keywords(keywords(&catalog.snippets));
         }
 
@@ -174,8 +194,8 @@ impl Catalog {
         })
     }
 
-    fn reload(&mut self, store: Option<&Store>) {
-        self.installed = apps::discover();
+    fn adopt(&mut self, installed: Vec<App>, store: Option<&Store>) {
+        self.installed = installed;
         self.snippets = load_snippets(store);
         self.quicklinks = load_quicklinks(store);
         if let Ok(rebuilt) = Corpus::try_from(items(
@@ -224,6 +244,8 @@ fn items(
     quicklinks: &[kestrel_store::Quicklink],
     rules: &Exclusions,
 ) -> Vec<SearchableItem> {
+    use kestrel_core::corpus::{Action, IconRef, ItemSource};
+
     let apps = installed
         .iter()
         .map(|app| {
@@ -237,6 +259,9 @@ fn items(
             title: app.name.clone(),
             subtitle: Some(app.bundle_id.clone()),
             keywords: Vec::new(),
+            icon: IconRef::BundlePath(app.path.clone()),
+            source: ItemSource::Application,
+            actions: vec![Action::Open],
         });
 
     let commands = system::ALL.iter().map(|command| SearchableItem {
@@ -244,6 +269,9 @@ fn items(
         title: command.title().to_owned(),
         subtitle: Some("System".to_owned()),
         keywords: Vec::new(),
+        icon: IconRef::SystemSymbol("gearshape".into()),
+        source: ItemSource::System,
+        actions: vec![Action::Run],
     });
 
     let snippets = snippets.iter().map(|snippet| SearchableItem {
@@ -253,6 +281,9 @@ fn items(
         // The keyword is searchable too: the owner who assigned it is the one
         // most likely to type it looking for the snippet.
         keywords: snippet.keyword.clone().into_iter().collect(),
+        icon: IconRef::SystemSymbol("text.quote".into()),
+        source: ItemSource::Snippet,
+        actions: vec![Action::Insert],
     });
 
     let links = quicklinks.iter().map(|link| SearchableItem {
@@ -260,6 +291,9 @@ fn items(
         title: link.name.clone(),
         subtitle: Some(link.destination.clone()),
         keywords: Vec::new(),
+        icon: IconRef::SystemSymbol("link".into()),
+        source: ItemSource::Quicklink,
+        actions: vec![Action::Open],
     });
 
     apps.chain(snippets).chain(commands).chain(links).collect()

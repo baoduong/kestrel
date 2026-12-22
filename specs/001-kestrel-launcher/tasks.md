@@ -55,16 +55,22 @@ stories are built is a rewrite, not a refactor.
 
 **⚠️ CRITICAL**: No user story work begins until this phase completes.
 
-- [ ] T013 Define the `SearchableItem` struct and `ItemId` enum in `crates/kestrel-core/src/corpus.rs` per data-model.md's SearchableItem entity, with variants `App`, `Command`, `Snippet`, `Quicklink`, `File`, `Extension`
-- [ ] T014 [P] Define `MatchResult` and the `MatchTier` ordering (`Exact` > `Alias` > `Prefix` > `WordBoundary` > `Scattered`) in `crates/kestrel-core/src/matcher.rs` per data-model.md's MatchResult entity
+- [X] T013 Define the `SearchableItem` struct and `ItemId` enum in `crates/kestrel-core/src/corpus.rs` per data-model.md's SearchableItem entity, with variants `App`, `Command`, `Snippet`, `Quicklink`, `File`, `Extension`
+- [X] T014 [P] Define `MatchResult` and the `MatchTier` ordering (`Exact` > `Alias` > `Prefix` > `WordBoundary` > `Scattered`) in `crates/kestrel-core/src/matcher.rs` per data-model.md's MatchResult entity
 - [ ] T015 [P] Define `Action`, `ItemSource` and `IconRef` in `crates/kestrel-core/src/corpus.rs`
 - [X] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
 - [X] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
 - [X] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
 - [ ] T019 Define the `Platform` traits in `crates/kestrel-platform/src/lib.rs` — one per subsystem (hotkey, apps, clipboard, windows, insertion, spotlight, keychain, permissions) — so integration tests can substitute fakes
-- [ ] T020 [P] Implement TCC permission-state polling in `crates/kestrel-platform/src/permissions.rs`; macOS sends no grant notification, so grants are polled, and each permission maps to the specific features it gates (FR-058)
+  - **Deferred 2026-12-22, deliberately.** The stated purpose is "so integration tests can
+    substitute fakes". No test does: `tests/integration/no_network.rs` runs the real binaries and
+    the conformance harness spawns real extension processes. Eight traits with one impl each and
+    zero substitutions is the speculative abstraction this project's scope rule forbids. Build it
+    when a test actually needs to substitute a subsystem, and the shape will then be known rather
+    than guessed.
+- [X] T020 [P] Implement TCC permission-state polling in `crates/kestrel-platform/src/permissions.rs`; macOS sends no grant notification, so grants are polled, and each permission maps to the specific features it gates (FR-058)
 - [X] T021 Implement the `NSApplication` bootstrap with accessory activation policy in `crates/kestrel-app/src/main.rs`, establishing the single AppKit main thread that Carbon hotkeys, `NSWorkspace` notifications and event taps all require
-- [ ] T022 Implement channel-based wiring between the AppKit main thread and Rust workers in `crates/kestrel-app/src/bus.rs`, so no subsystem blocks the interaction path (Principle II)
+- [X] T022 Implement channel-based wiring between the AppKit main thread and Rust workers in `crates/kestrel-app/src/bus.rs`, so no subsystem blocks the interaction path (Principle II)
 - [X] T023 [P] Configure structured logging to a size-bounded rotating file under `~/Library/Logs/Kestrel/` in `crates/kestrel-app/src/logging.rs`, readable with standard macOS tools (FR-065); secrets must never reach a log line (data-model.md `ExtensionPreference.value` secret rule), nor may snippet bodies or clipboard contents
 - [X] T023a [P] Implement log rotation and total-size bounding in `crates/kestrel-app/src/logging.rs` so the log cannot grow without limit on a machine left running for months (FR-065)
 

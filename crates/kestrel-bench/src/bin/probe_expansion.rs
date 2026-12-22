@@ -29,15 +29,18 @@ fn main() {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
     println!("Permissions\n");
-    let trusted = permissions::is_trusted();
-    println!(
-        "  Accessibility   {}",
-        if trusted {
-            "granted"
-        } else {
-            "NOT granted - the focused field cannot be identified"
-        }
-    );
+    for permission in permissions::Permission::ALL {
+        println!(
+            "  {:<17} {:?}{}",
+            permission.title(),
+            permission.state(),
+            match permission.state() {
+                permissions::State::Unknown => " (no API answers this; only a refusal reveals it)",
+                _ => "",
+            }
+        );
+    }
+    let trusted = permissions::Permission::Accessibility.state() == permissions::State::Granted;
 
     let Some(tap) = expansion::Tap::start() else {
         println!("  Input Monitoring  tap could not be created at all");
