@@ -27,6 +27,7 @@
 //! does, takes effect at next launch: this crate does not own the running
 //! hotkey manager, result list or corpus that `kestrel-app` wires elsewhere.
 
+mod extensions_tab;
 mod general_tab;
 mod hotkey_editor;
 mod keys;
@@ -48,6 +49,7 @@ use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 
 pub use state::{AppearanceMode, HotkeyAction, ResultLimit, StringListKind};
 
+use extensions_tab::ExtensionsSection;
 use general_tab::GeneralSection;
 use hotkey_editor::HotkeyEditorSection;
 use list_editor::ListSection;
@@ -123,22 +125,6 @@ fn stack(mtm: MainThreadMarker, width: f64, sections: &[&NSView]) -> Retained<NS
         section.setFrameOrigin(NSPoint::new(0.0, y));
         container.addSubview(section);
     }
-    container
-}
-
-fn extensions_placeholder(mtm: MainThreadMarker, width: f64, height: f64) -> Retained<NSView> {
-    let message = widgets::label(
-        mtm,
-        NSRect::new(NSPoint::new(0.0, height - 40.0), NSSize::new(width, 40.0)),
-        "No extensions installed. Installing from a local folder, disabling, and uninstalling \
-         will appear here once extension support ships (FR-044).",
-        false,
-    );
-    let container = NSView::initWithFrame(
-        NSView::alloc(mtm),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height)),
-    );
-    container.addSubview(&message);
     container
 }
 
@@ -244,6 +230,11 @@ pub struct PreferencesWindow {
     excluded_folders: ListSection,
     snippets_toggle: SnippetsToggleSection,
     expansion_exclusions: ListSection,
+    #[expect(
+        dead_code,
+        reason = "keeps the extensions controller alive for the window's lifetime"
+    )]
+    extensions: ExtensionsSection,
 }
 
 impl PreferencesWindow {
@@ -278,9 +269,10 @@ impl PreferencesWindow {
 
         let (search_view, excluded_applications, excluded_folders) =
             build_search_tab(mtm, Rc::clone(&store), content_width);
+        let extensions =
+            ExtensionsSection::new(mtm, Rc::clone(&store), content_width, content_height);
         let (snippets_view, snippets_toggle, expansion_exclusions) =
             build_snippets_tab(mtm, store, content_width);
-        let extensions_view = extensions_placeholder(mtm, content_width, content_height);
 
         let tab_view = NSTabView::initWithFrame(
             NSTabView::alloc(mtm),
@@ -293,7 +285,7 @@ impl PreferencesWindow {
         tab_view.addTabViewItem(&tab("Hotkeys", &hotkeys.view, &hotkeys.action_popup));
         tab_view.addTabViewItem(&tab("Search", &search_view, &excluded_folders.entry_field));
         tab_view.addTabViewItem(&tab("Snippets", &snippets_view, &snippets_toggle.checkbox));
-        tab_view.addTabViewItem(&tab("Extensions", &extensions_view, &extensions_view));
+        tab_view.addTabViewItem(&tab("Extensions", &extensions.view, &extensions.table));
 
         let window = build_window(mtm);
         window.setContentView(Some(&tab_view));
@@ -307,6 +299,7 @@ impl PreferencesWindow {
             excluded_folders,
             snippets_toggle,
             expansion_exclusions,
+            extensions,
         }
     }
 

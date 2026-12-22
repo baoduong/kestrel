@@ -230,3 +230,47 @@ fn invalid_extension_identity_and_unsupported_manifest_versions_cannot_be_instal
     ));
     assert_eq!(store.list_extensions().unwrap(), []);
 }
+
+#[test]
+fn an_extension_can_be_disabled_and_re_enabled_without_losing_anything() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open_at(dir.path().join("kestrel.db")).unwrap();
+    store
+        .install_or_update_extension(NOTES, PREFS, &mut unexpected_cleanup)
+        .unwrap();
+
+    let installed = |store: &Store| {
+        store
+            .list_extensions()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.id == NOTES.id)
+            .expect("the extension should still be installed")
+    };
+
+    assert!(installed(&store).enabled, "a fresh install is enabled");
+
+    store.set_extension_enabled(NOTES.id, false).unwrap();
+    let off = installed(&store);
+    assert!(!off.enabled);
+    // Disabling is the middle ground between running and destroying, so what
+    // the owner configured has to survive it.
+    assert_eq!(off.name, "Ghi chú tiếng Việt");
+    assert_eq!(
+        store.extension_preference_value(NOTES.id, "title").unwrap(),
+        None
+    );
+
+    store.set_extension_enabled(NOTES.id, true).unwrap();
+    assert!(installed(&store).enabled);
+}
+
+#[test]
+fn enabling_an_extension_that_is_not_installed_is_refused() {
+    let dir = tempdir().unwrap();
+    let store = Store::open_at(dir.path().join("kestrel.db")).unwrap();
+    assert!(matches!(
+        store.set_extension_enabled("dev.example.absent", true),
+        Err(StoreError::ExtensionNotFound(_))
+    ));
+}

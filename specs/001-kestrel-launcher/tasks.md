@@ -300,13 +300,21 @@ stories are built is a rewrite, not a refactor.
 ## Phase 9: Polish & Cross-Cutting Concerns
 
 - [ ] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
-  - **Marked done too early; reopened 2026-12-22.** Six of FR-053's seven areas are real:
-    global hotkey and per-layout hotkeys (`HotkeyAction::{Summon, Layout(..)}`), appearance,
-    result limits, snippet expansion, and excluded applications and folders. The seventh,
-    extension management, was an `extensions_placeholder()` whose text said the feature would
-    appear "once extension support ships" — which it did, earlier the same day, in US6. A
-    placeholder is not a surface for managing anything, and that sentence told the owner
-    something false.
+  - **Reopened, then mostly closed 2026-12-22.** Six of FR-053's seven areas were already
+    real: global hotkey and per-layout hotkeys (`HotkeyAction::{Summon, Layout(..)}`),
+    appearance, result limits, snippet expansion, and excluded applications and folders. The
+    seventh was an `extensions_placeholder()` whose text said the feature would appear "once
+    extension support ships" — which it had, earlier the same day, in US6.
+  - The tab is now real: it lists installed extensions with version and state, says when one
+    has failed, and enables or disables the selected one. `Store::set_extension_enabled` had
+    to be added — the `enabled` column had existed since the table was created with nothing
+    able to write it, so an extension could be installed or destroyed with nothing in between.
+  - **Removal is still not here, and the reason is structural.**
+    `Store::uninstall_extension` takes `&mut Store` for its transaction, while this window
+    holds `Rc<Store>` because the process opens one connection that every section shares.
+    Adding removal means changing that sharing model — `Rc<RefCell<Store>>`, or an `&self`
+    transaction — which touches every section and `kestrel-app`. That is a decision, not a
+    detail, so it is left visible rather than bodged.
 - [X] T134 [P] Implement start-at-login in `crates/kestrel-platform/src/login_item.rs` (FR-059)
 - [X] T135 [P] Implement file search via the `MDQuery` C API in `crates/kestrel-platform/src/spotlight.rs` as a distinct explicitly-invoked mode, so file results never crowd out applications and commands in the default query (FR-013)
 - [X] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
@@ -324,18 +332,19 @@ stories are built is a rewrite, not a refactor.
     (budget 1%), SC-006 memory 18.6 MB (budget 150 MB). Both PASS. The corpus line still fails
     at 9/100 native commands; see D-21 for why that is recorded rather than padded.
 - [ ] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
-  - **The first audit was wrong; corrected 2026-12-22.** It reported "no mouse handler at all"
-    and "nothing to fix was found". That was reached by grepping `crates/kestrel-ui/src/*.rs`,
-    a glob that matches only files directly in `src/` and never descends into
-    `src/preferences/` — which is where every `NSButton` target-action pair in this codebase
-    lives (`list_editor.rs`, `general_tab.rs`, `hotkey_editor.rs`, `snippets_tab.rs`).
-  - **What is actually known.** The search panel, result list, confirmation gate and extension
-    install flow are driven by key commands and have no mouse handler. The preferences window
-    uses push buttons and pop-ups. Those are not inherently mouse-only — AppKit offers Tab and
-    Space — but nothing in `src/preferences/` sets a key view loop, an initial first responder,
-    a default button or any key equivalent, so reachability there is **unverified**, neither
-    established nor disproved. That is what the walk needs to settle, and it is now the
-    specific thing to look at first.
+  - **Audited three times; the first two were wrong the same way.** Attempt one grepped
+    `crates/kestrel-ui/src/*.rs`, a glob that never descends into `src/preferences/`, and
+    concluded there were no buttons. Attempt two grepped `crates/kestrel-ui/src/preferences/`,
+    a directory that excludes the file `src/preferences.rs`, and concluded keyboard
+    reachability was unwired. Both searched a path that excluded where the code lives.
+  - **What is actually there.** `preferences.rs` has `chain_key_views()`, which wires
+    `setNextKeyView` into a cycle per section (four call sites), `setInitialFirstResponder` on
+    each tab item and on the window, and a `cancelOperation:` override so Escape closes it.
+    Its module doc cites Principle III directly. The panel, result list, confirmation gate and
+    extension install flow are key-command driven with no mouse handler. So nothing is known
+    to be mouse-only, and the keyboard path is built deliberately rather than by accident.
+  - **Still owed**: the walk itself, with the trackpad disabled. Code reading has now been
+    wrong twice here; a person pressing Tab is what settles it.
 - [ ] T144 Verify zero-permission usefulness on a clean account per quickstart.md Scenario 7d — summon, search, launch and calculate must all work, and every other feature must be clearly marked unavailable with a route to enable it (Principle V)
   - Needs a freshly created macOS account, so it cannot be done from this one. What it will
     check is already true by construction: summon, search, launch and calculate use no TCC

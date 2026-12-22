@@ -36,7 +36,7 @@ pub struct ExtensionDraft<'a> {
     pub schema_version: i64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extension {
     pub id: String,
     pub name: String,
@@ -204,6 +204,27 @@ impl Store {
             )
             .optional()?
             .flatten())
+    }
+
+    /// Turns an extension on or off without uninstalling it.
+    ///
+    /// The schema has carried an `enabled` column since the table was
+    /// created, and nothing could write it: an extension could be installed
+    /// or destroyed, with nothing in between. Disabling is what the owner
+    /// wants when something misbehaves but its preferences and secrets are
+    /// worth keeping.
+    ///
+    /// # Errors
+    /// Rejects a missing extension, and reports database errors.
+    pub fn set_extension_enabled(&self, id: &str, enabled: bool) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE extensions SET enabled=?2 WHERE id=?1",
+            params![id, i64::from(enabled)],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::ExtensionNotFound(id.into()));
+        }
+        Ok(())
     }
 
     /// # Errors
