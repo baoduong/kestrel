@@ -388,6 +388,30 @@ mod tests {
     }
 
     #[test]
+    fn every_script_actually_compiles_as_applescript() {
+        // The other tests only check a script is present and non-empty. A
+        // typo inside one would pass all of them and then fail at runtime,
+        // where the owner sees a command that silently does nothing.
+        // osacompile parses and compiles without executing, so checking
+        // `shut down` here cannot shut anything down.
+        for command in ALL {
+            let Some(script) = command.script() else {
+                continue;
+            };
+            let output = Process::new("/usr/bin/osacompile")
+                .args(["-o", "/dev/null", "-e", script])
+                .output()
+                .expect("osacompile ships with macOS");
+            assert!(
+                output.status.success(),
+                "{} has a script that does not compile: {}",
+                command.id(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+    }
+
+    #[test]
     fn every_automated_command_has_a_script_and_the_rest_do_not() {
         for command in ALL {
             match command {
