@@ -194,6 +194,38 @@ pub fn launch(app: &App) -> Result<(), String> {
     }
 }
 
+/// Opens a Quicklink destination, which is a URL or an absolute file path.
+///
+/// Delegates to `open`, so whatever the owner has set as the handler for that
+/// scheme or file type is what runs. `opens_with` overrides that with a
+/// specific application when the Quicklink names one.
+///
+/// # Errors
+/// Returns what the system reported. A destination with no handler fails
+/// here rather than silently doing nothing.
+pub fn open_destination(destination: &str, opens_with: Option<&str>) -> Result<(), String> {
+    let mut process = std::process::Command::new("/usr/bin/open");
+    if let Some(bundle_id) = opens_with {
+        process.args(["-b", bundle_id]);
+    }
+
+    let output = process
+        .arg(destination)
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Err(if stderr.is_empty() {
+        format!("could not open {destination}")
+    } else {
+        stderr
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

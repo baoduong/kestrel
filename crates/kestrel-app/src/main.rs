@@ -3,6 +3,7 @@
 //! Runs as a background agent with no Dock icon, summoned by a global hotkey.
 
 use global_hotkey::hotkey::{Code, Modifiers};
+use kestrel_core::QuicklinkDestination;
 use kestrel_core::calc;
 use kestrel_core::corpus::{Corpus, Exclusions, ItemId, SearchableItem};
 use kestrel_core::layouts::{Layout, Rect, RestoreState};
@@ -35,14 +36,17 @@ const TICK: Duration = Duration::from_millis(40);
 const PANEL_WIDTH: f64 = 680.0;
 const LIST_HEIGHT: f64 = 348.0;
 
+mod quicklink_cli;
 mod snippet_cli;
 
 fn main() {
     // `kestrel snippet ...` manages snippets and exits. Anything else starts
     // the agent, which is what a launcher does when launched normally.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("snippet") {
-        std::process::exit(snippet_cli::run(&args[1..]));
+    match args.first().map(String::as_str) {
+        Some("snippet") => std::process::exit(snippet_cli::run(&args[1..])),
+        Some("quicklink") => std::process::exit(quicklink_cli::run(&args[1..])),
+        _ => {}
     }
 
     let Some(mtm) = MainThreadMarker::new() else {
@@ -137,6 +141,7 @@ struct Catalog {
     corpus: Corpus,
     installed: Vec<App>,
     snippets: Vec<kestrel_store::Snippet>,
+    quicklinks: Vec<kestrel_store::Quicklink>,
     rules: Exclusions,
 }
 
@@ -145,11 +150,13 @@ impl Catalog {
         let rules = exclusions(store);
         let installed = apps::discover();
         let snippets = load_snippets(store);
-        let corpus = Corpus::try_from(items(&installed, &snippets, &rules)).ok()?;
+        let quicklinks = load_quicklinks(store);
+        let corpus = Corpus::try_from(items(&installed, &snippets, &quicklinks, &rules)).ok()?;
         Some(Self {
             corpus,
             installed,
             snippets,
+            quicklinks,
             rules,
         })
     }
@@ -157,7 +164,13 @@ impl Catalog {
     fn reload(&mut self, store: Option<&Store>) {
         self.installed = apps::discover();
         self.snippets = load_snippets(store);
-        if let Ok(rebuilt) = Corpus::try_from(items(&self.installed, &self.snippets, &self.rules)) {
+        self.quicklinks = load_quicklinks(store);
+        if let Ok(rebuilt) = Corpus::try_from(items(
+            &self.installed,
+            &self.snippets,
+            &self.quicklinks,
+            &self.rules,
+        )) {
             self.corpus = rebuilt;
         }
     }
@@ -173,6 +186,7 @@ enum Hit {
     Application(ItemId),
     Snippet { id: String },
     SystemCommand(system::Command),
+    Quicklink { id: String },
 }
 
 /// What activating a row asked for.
@@ -181,11 +195,15 @@ enum Activation {
     Done,
     /// Destructive, so it waits behind a confirmation gate (FR-040).
     Confirm(system::Command),
+    /// The Quicklink has a `{query}` placeholder, so it needs an argument
+    /// before it can run (FR-044).
+    NeedsArgument(String),
 }
 
 fn items(
     installed: &[App],
     snippets: &[kestrel_store::Snippet],
+    quicklinks: &[kestrel_store::Quicklink],
     rules: &Exclusions,
 ) -> Vec<SearchableItem> {
     let apps = installed
@@ -219,7 +237,22 @@ fn items(
         keywords: snippet.keyword.clone().into_iter().collect(),
     });
 
-    apps.chain(snippets).chain(commands).collect()
+    let links = quicklinks.iter().map(|link| SearchableItem {
+        id: ItemId::Quicklink(link.id.clone()),
+        title: link.name.clone(),
+        subtitle: Some(link.destination.clone()),
+        keywords: Vec::new(),
+    });
+
+    apps.chain(snippets).chain(commands).chain(links).collect()
+}
+
+/// Quicklinks the owner has saved. A store that will not read them costs the
+/// feature, never the launcher.
+fn load_quicklinks(store: Option<&Store>) -> Vec<kestrel_store::Quicklink> {
+    store
+        .map(|s| s.list_quicklinks().unwrap_or_default())
+        .unwrap_or_default()
 }
 
 /// Snippets the owner has saved. A store that will not read them costs the
@@ -273,6 +306,7 @@ struct Surface {
     matcher: Matcher,
     open: bool,
     gate: Option<(Confirmation, system::Command)>,
+    awaiting: Option<String>,
 }
 
 impl Surface {
@@ -286,6 +320,7 @@ impl Surface {
             matcher: Matcher::default(),
             open: false,
             gate: None,
+            awaiting: None,
         }
     }
 
@@ -302,6 +337,7 @@ impl Surface {
         let _ = self.field.take_dirty();
         self.open = false;
         self.gate = None;
+        self.awaiting = None;
     }
 
     /// Runs every key pressed since the last turn.
@@ -312,6 +348,20 @@ impl Surface {
             if self.gate.is_some() {
                 if answer_gate(&mut self.gate, command) {
                     self.dismiss();
+                }
+                continue;
+            }
+
+            // A Quicklink waiting for its argument takes the typed text on
+            // Return; everything else still moves or closes the panel.
+            if self.awaiting.is_some() {
+                match command {
+                    Command::Activate => {
+                        self.run_awaiting(catalog);
+                        self.dismiss();
+                    }
+                    Command::Dismiss => self.dismiss(),
+                    Command::MoveUp | Command::MoveDown => {}
                 }
                 continue;
             }
@@ -327,9 +377,37 @@ impl Surface {
                             Some((Confirmation::new(format!("{}?", pending.title())), pending));
                         self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
                     }
+                    Activation::NeedsArgument(id) => self.await_argument(&id, catalog),
                 },
             }
         }
+    }
+
+    /// Switches the panel into argument entry for a Quicklink.
+    fn await_argument(&mut self, id: &str, catalog: &Catalog) {
+        let Some(link) = catalog.quicklinks.iter().find(|l| l.id == id) else {
+            return;
+        };
+        self.awaiting = Some(id.to_owned());
+        self.field.clear();
+        let _ = self.field.take_dirty();
+        self.list.set_rows(&[Row {
+            title: link.name.clone(),
+            subtitle: Some("Type an argument, then Return".to_owned()),
+            highlights: Vec::new(),
+            icon_path: None,
+        }]);
+    }
+
+    /// Substitutes the typed text into the waiting Quicklink and opens it.
+    fn run_awaiting(&mut self, catalog: &Catalog) {
+        let Some(id) = self.awaiting.take() else {
+            return;
+        };
+        let Some(link) = catalog.quicklinks.iter().find(|l| l.id == id) else {
+            return;
+        };
+        open_quicklink(link, &self.field.query());
     }
 
     /// Rebuilds the rows for the current query.
@@ -378,6 +456,27 @@ impl Surface {
                 }
                 run_system_command(*command);
                 return Activation::Done;
+            }
+            Hit::Quicklink { id } => {
+                let Some(link) = catalog.quicklinks.iter().find(|l| &l.id == id) else {
+                    return Activation::Done;
+                };
+                // A Quicklink with no placeholder has everything it needs, so
+                // it runs now rather than asking for an argument it will not
+                // use (FR-044).
+                return match QuicklinkDestination::parse(&link.destination) {
+                    Ok(destination) if destination.has_query() => {
+                        Activation::NeedsArgument(id.clone())
+                    }
+                    Ok(_) => {
+                        open_quicklink(link, "");
+                        Activation::Done
+                    }
+                    Err(error) => {
+                        eprintln!("kestrel: {}: {error}", link.name);
+                        Activation::Done
+                    }
+                };
             }
             Hit::Application(ItemId::App(bundle_id)) => bundle_id,
             Hit::Application(_) => return Activation::Done,
@@ -449,6 +548,20 @@ fn render(
                 icon_path: None,
             });
             shown.push(Hit::Snippet { id: id.clone() });
+            continue;
+        }
+
+        if let ItemId::Quicklink(id) = &result.item_id {
+            let Some(link) = catalog.quicklinks.iter().find(|l| &l.id == id) else {
+                continue;
+            };
+            rows.push(Row {
+                title: link.name.clone(),
+                subtitle: Some(link.destination.clone()),
+                highlights: result.indices.clone(),
+                icon_path: None,
+            });
+            shown.push(Hit::Quicklink { id: id.clone() });
             continue;
         }
 
@@ -542,6 +655,28 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
             icon_path: None,
         },
     ]
+}
+
+/// Substitutes an argument into a Quicklink and opens the result.
+///
+/// Parsing again here rather than carrying the parsed value: the destination
+/// borrows from the record, and re-parsing a string this short costs nothing
+/// next to opening an application.
+fn open_quicklink(link: &kestrel_store::Quicklink, argument: &str) {
+    let destination = match QuicklinkDestination::parse(&link.destination) {
+        Ok(destination) => destination,
+        Err(error) => {
+            eprintln!("kestrel: {}: {error}", link.name);
+            return;
+        }
+    };
+
+    if let Err(error) = apps::open_destination(
+        &destination.substitute(argument),
+        link.opens_with.as_deref(),
+    ) {
+        eprintln!("kestrel: {}: {error}", link.name);
+    }
 }
 
 /// Runs a system command, reporting a refused permission by name rather than
