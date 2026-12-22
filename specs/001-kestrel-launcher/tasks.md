@@ -319,10 +319,23 @@ stories are built is a rewrite, not a refactor.
 - [X] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
 - [X] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
 - [ ] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
+  - **Code audit done 2026-12-22, walk still owed.** `crates/kestrel-ui/` contains no mouse
+    handler at all: no `mouseDown`, no `NSButton` target/action, no click path. Every surface
+    (search, results, confirm, preferences, extension install) is driven by key commands, and
+    `extension_install` reuses the keyboard `Confirmation` rather than adding a second gate.
+    Nothing to fix was found. The walk itself still needs a person with the trackpad disabled.
 - [ ] T144 Verify zero-permission usefulness on a clean account per quickstart.md Scenario 7d — summon, search, launch and calculate must all work, and every other feature must be clearly marked unavailable with a route to enable it (Principle V)
+  - Needs a freshly created macOS account, so it cannot be done from this one. What it will
+    check is already true by construction: summon, search, launch and calculate use no TCC
+    permission, and `probe_expansion` reports each permission's state and what it gates.
 - [X] T145 Run `./scripts/check.sh` clean in a single run with no suppressed warnings and no `#[ignore]` added to go green (Principle II quality gates)
 - [ ] T146 Run the full [quickstart.md](./quickstart.md) scenario suite and record results
+  - Scenario 3e (crash durability) is already covered by automated tests —
+    `committed_snippets_survive_kill_during_next_write` and
+    `corrupted_file_is_preserved_and_replaced_*`. Do NOT run 3e's shell commands by hand: they
+    append garbage to the real database. The rest of the suite needs a GUI session.
 - [ ] T147 Begin the 14-day trial per quickstart.md "The 14-day trial" (SC-013), logging every fallback to the previous launcher in specs/001-kestrel-launcher/trial-log.md — a fallback is the most valuable bug report this project can produce
+  - Fourteen days of real use. Starts when the owner decides to, not when the code is ready.
 
 ---
 
