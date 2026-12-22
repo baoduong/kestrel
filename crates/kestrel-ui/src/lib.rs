@@ -13,3 +13,5 @@ pub mod search;
 pub mod results;
 
 pub mod confirm;
+
+pub mod preferences;

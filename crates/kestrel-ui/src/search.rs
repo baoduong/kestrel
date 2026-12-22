@@ -98,7 +98,7 @@ define_class!(
 
 pub struct QueryField {
     field: Retained<NSTextField>,
-    #[allow(
+    #[expect(
         dead_code,
         reason = "AppKit holds delegates weakly; this keeps ours alive"
     )]

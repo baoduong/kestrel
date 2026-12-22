@@ -65,8 +65,8 @@ stories are built is a rewrite, not a refactor.
 - [ ] T020 [P] Implement TCC permission-state polling in `crates/kestrel-platform/src/permissions.rs`; macOS sends no grant notification, so grants are polled, and each permission maps to the specific features it gates (FR-058)
 - [X] T021 Implement the `NSApplication` bootstrap with accessory activation policy in `crates/kestrel-app/src/main.rs`, establishing the single AppKit main thread that Carbon hotkeys, `NSWorkspace` notifications and event taps all require
 - [ ] T022 Implement channel-based wiring between the AppKit main thread and Rust workers in `crates/kestrel-app/src/bus.rs`, so no subsystem blocks the interaction path (Principle II)
-- [ ] T023 [P] Configure structured logging to a size-bounded rotating file under `~/Library/Logs/Kestrel/` in `crates/kestrel-app/src/logging.rs`, readable with standard macOS tools (FR-065); secrets must never reach a log line (data-model.md `ExtensionPreference.value` secret rule), nor may snippet bodies or clipboard contents
-- [ ] T023a [P] Implement log rotation and total-size bounding in `crates/kestrel-app/src/logging.rs` so the log cannot grow without limit on a machine left running for months (FR-065)
+- [X] T023 [P] Configure structured logging to a size-bounded rotating file under `~/Library/Logs/Kestrel/` in `crates/kestrel-app/src/logging.rs`, readable with standard macOS tools (FR-065); secrets must never reach a log line (data-model.md `ExtensionPreference.value` secret rule), nor may snippet bodies or clipboard contents
+- [X] T023a [P] Implement log rotation and total-size bounding in `crates/kestrel-app/src/logging.rs` so the log cannot grow without limit on a machine left running for months (FR-065)
 
 **Checkpoint**: the agent launches, opens its database, reports permission state, and logs — with no UI yet.
 
@@ -237,19 +237,19 @@ stories are built is a rewrite, not a refactor.
 
 ### Manifest
 
-- [ ] T101 [P] [US6] Implement manifest serde types with `#[serde(deny_unknown_fields)]` in `crates/kestrel-ext/src/manifest.rs` per contracts/extension-manifest.md
-- [ ] T102 [US6] Implement `validate()` in `crates/kestrel-ext/src/manifest.rs` covering all 11 checks in contracts/extension-manifest.md §4, reporting **the specific offending field** rather than "invalid manifest" (FR-050)
-- [ ] T103 [US6] Reject path traversal outside the extension root for `executable` and `icon` in `crates/kestrel-ext/src/manifest.rs`
-- [ ] T104 [P] [US6] Generate the JSON Schema with `schemars` in `crates/kestrel-ext/src/schema.rs` and emit it to `contracts/kestrel-extension.schema.json`
+- [X] T101 [P] [US6] Implement manifest serde types with `#[serde(deny_unknown_fields)]` in `crates/kestrel-ext/src/manifest.rs` per contracts/extension-manifest.md
+- [X] T102 [US6] Implement `validate()` in `crates/kestrel-ext/src/manifest.rs` covering all 11 checks in contracts/extension-manifest.md §4, reporting **the specific offending field** rather than "invalid manifest" (FR-050)
+- [X] T103 [US6] Reject path traversal outside the extension root for `executable` and `icon` in `crates/kestrel-ext/src/manifest.rs`
+- [X] T104 [P] [US6] Generate the JSON Schema with `schemars` in `crates/kestrel-ext/src/schema.rs` and emit it to `contracts/kestrel-extension.schema.json`
 
 ### Protocol
 
-- [ ] T105 [US6] Implement NDJSON framing with `LinesCodec::new_with_max_length(4 MiB)` in `crates/kestrel-ext/src/protocol.rs` per contracts/extension-protocol.md §2
-- [ ] T106 [US6] Implement JSON-RPC 2.0 envelope types in `crates/kestrel-ext/src/protocol.rs` — request, response, error, notification
-- [ ] T107 [US6] Log-and-skip unparseable stdout lines in `crates/kestrel-ext/src/protocol.rs` rather than killing the extension; this is the forgiving choice for authors, per contracts/extension-protocol.md §1
-- [ ] T108 [US6] Implement the `initialize` handshake with `protocol_version` negotiation in `crates/kestrel-ext/src/protocol.rs`, refusing unsupported versions by naming the supported range (FR-052b)
-- [ ] T109 [P] [US6] Implement `command.run`, `action.run`, `items.partial`, `$/cancel` and `shutdown` in `crates/kestrel-ext/src/protocol.rs`
-- [ ] T110 [US6] Enforce the 200-item result cap and per-response unique IDs in `crates/kestrel-ext/src/protocol.rs`
+- [X] T105 [US6] Implement NDJSON framing with `LinesCodec::new_with_max_length(4 MiB)` in `crates/kestrel-ext/src/protocol.rs` per contracts/extension-protocol.md §2
+- [X] T106 [US6] Implement JSON-RPC 2.0 envelope types in `crates/kestrel-ext/src/protocol.rs` — request, response, error, notification
+- [X] T107 [US6] Log-and-skip unparseable stdout lines in `crates/kestrel-ext/src/protocol.rs` rather than killing the extension; this is the forgiving choice for authors, per contracts/extension-protocol.md §1
+- [X] T108 [US6] Implement the `initialize` handshake with `protocol_version` negotiation in `crates/kestrel-ext/src/protocol.rs`, refusing unsupported versions by naming the supported range (FR-052b)
+- [X] T109 [P] [US6] Implement `command.run`, `action.run`, `items.partial`, `$/cancel` and `shutdown` in `crates/kestrel-ext/src/protocol.rs`
+- [X] T110 [US6] Enforce the 200-item result cap and per-response unique IDs in `crates/kestrel-ext/src/protocol.rs`
 
 ### Supervision
 
@@ -268,20 +268,20 @@ stories are built is a rewrite, not a refactor.
 
 ### Install and preferences
 
-- [ ] T120 [P] [US6] Implement the `extensions` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `Extension.id` (reverse-DNS, unique), `Extension.schema_version`, `Extension.enabled` and `Extension.last_error`
-- [ ] T121 [US6] Implement the `extension_preferences` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `ExtensionPreference.value` — the column stays NULL for secret preferences, making the correct behaviour structural rather than a convention
-- [ ] T122 [US6] Implement Keychain storage via `security-framework` under `com.kestrel.ext.<id>` in `crates/kestrel-platform/src/keychain.rs` (FR-049)
+- [X] T120 [P] [US6] Implement the `extensions` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `Extension.id` (reverse-DNS, unique), `Extension.schema_version`, `Extension.enabled` and `Extension.last_error`
+- [X] T121 [US6] Implement the `extension_preferences` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `ExtensionPreference.value` — the column stays NULL for secret preferences, making the correct behaviour structural rather than a convention
+- [X] T122 [US6] Implement Keychain storage via `security-framework` under `com.kestrel.ext.<id>` in `crates/kestrel-platform/src/keychain.rs` (FR-049)
 - [ ] T123 [US6] Implement install with explicit user confirmation in `crates/kestrel-ui/src/extension_install.rs`, showing identity, commands, preferences **and the standing fact that an extension runs with full user privileges** — this confirmation is the only security boundary (research.md D-17)
-- [ ] T124 [US6] Implement update semantics in `crates/kestrel-store/src/extensions.rs` — preferences survive by `id`, removed preferences have their values and Keychain items deleted, and a type-changed preference is reset rather than reinterpreted
-- [ ] T125 [US6] Implement complete uninstall in `crates/kestrel-store/src/extensions.rs` removing the row, preferences, Keychain items and `data_dir` (FR-051)
+- [X] T124 [US6] Implement update semantics in `crates/kestrel-store/src/extensions.rs` — preferences survive by `id`, removed preferences have their values and Keychain items deleted, and a type-changed preference is reset rather than reinterpreted
+- [X] T125 [US6] Implement complete uninstall in `crates/kestrel-store/src/extensions.rs` removing the row, preferences, Keychain items and `data_dir` (FR-051)
 - [ ] T126 [US6] Implement required-preference prompting on first run in `crates/kestrel-ui/src/extension_install.rs` (FR-048)
 - [ ] T127 [US6] Surface extension commands as `SearchableItem`s with extension attribution in `crates/kestrel-core/src/corpus.rs`; identically-named commands from different extensions stay distinct via `ItemId::Extension` (FR-045, spec edge case)
 
 ### Reference extensions and conformance
 
-- [ ] T128 [P] [US6] Write the bash reference extension in `examples/extensions/hello-bash/`
-- [ ] T129 [P] [US6] Write the Python reference extension in `examples/extensions/hello-python/`
-- [ ] T130 [P] [US6] Write the Rust reference extension in `examples/extensions/hello-rust/`
+- [X] T128 [P] [US6] Write the bash reference extension in `examples/extensions/hello-bash/`
+- [X] T129 [P] [US6] Write the Python reference extension in `examples/extensions/hello-python/`
+- [X] T130 [P] [US6] Write the Rust reference extension in `examples/extensions/hello-rust/`
 - [ ] T131 [US6] Write the conformance harness in `tests/conformance/extension.rs` exercising crash, hang, memory flood, stdout garbage, oversized frame, forked grandchild and abrupt stdin close; every case must leave the launcher responsive (FR-046, FR-047)
 - [ ] T132 [US6] Add tests in `tests/conformance/limitations.rs` asserting the **documented limitations behave as documented** — a `setsid()` child survives the group kill, and a memory flood is killed within roughly one sampling interval rather than prevented; a suite that skipped these would let the project believe it has guarantees it does not have
 
@@ -291,19 +291,19 @@ stories are built is a rewrite, not a refactor.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
-- [ ] T134 [P] Implement start-at-login in `crates/kestrel-platform/src/login_item.rs` (FR-059)
-- [ ] T135 [P] Implement file search via the `MDQuery` C API in `crates/kestrel-platform/src/spotlight.rs` as a distinct explicitly-invoked mode, so file results never crowd out applications and commands in the default query (FR-013)
-- [ ] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
-- [ ] T137 Design the Spotlight-disabled empty state in `crates/kestrel-ui/src/result_list.rs`; the index can be disabled per volume, so this must be designed rather than assumed away (research.md D-07)
-- [ ] T138 Implement single-instance enforcement in `crates/kestrel-app/src/main.rs` — a second launch surfaces the first and exits rather than competing for the hotkey and the database (spec edge case)
+- [X] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
+- [X] T134 [P] Implement start-at-login in `crates/kestrel-platform/src/login_item.rs` (FR-059)
+- [X] T135 [P] Implement file search via the `MDQuery` C API in `crates/kestrel-platform/src/spotlight.rs` as a distinct explicitly-invoked mode, so file results never crowd out applications and commands in the default query (FR-013)
+- [X] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
+- [X] T137 Design the Spotlight-disabled empty state in `crates/kestrel-ui/src/result_list.rs`; the index can be disabled per volume, so this must be designed rather than assumed away (research.md D-07)
+- [X] T138 Implement single-instance enforcement in `crates/kestrel-app/src/main.rs` — a second launch surfaces the first and exits rather than competing for the hotkey and the database (spec edge case)
 - [ ] T139 Verify the hotkey survives sleep/wake cycles in `crates/kestrel-app/src/main.rs` (spec edge case)
-- [ ] T140 [P] Implement user-consented update checking in `crates/kestrel-app/src/update.rs` with no auto-update path that bypasses consent (FR-060)
-- [ ] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
-- [ ] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
+- [X] T140 [P] Implement user-consented update checking in `crates/kestrel-app/src/update.rs` with no auto-update path that bypasses consent (FR-060)
+- [X] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
+- [X] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
 - [ ] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
 - [ ] T144 Verify zero-permission usefulness on a clean account per quickstart.md Scenario 7d — summon, search, launch and calculate must all work, and every other feature must be clearly marked unavailable with a route to enable it (Principle V)
-- [ ] T145 Run `./scripts/check.sh` clean in a single run with no suppressed warnings and no `#[ignore]` added to go green (Principle II quality gates)
+- [X] T145 Run `./scripts/check.sh` clean in a single run with no suppressed warnings and no `#[ignore]` added to go green (Principle II quality gates)
 - [ ] T146 Run the full [quickstart.md](./quickstart.md) scenario suite and record results
 - [ ] T147 Begin the 14-day trial per quickstart.md "The 14-day trial" (SC-013), logging every fallback to the previous launcher in specs/001-kestrel-launcher/trial-log.md — a fallback is the most valuable bug report this project can produce
 

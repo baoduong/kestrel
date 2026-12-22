@@ -1,0 +1,10 @@
+[package]
+name = "hello-rust"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision"] }

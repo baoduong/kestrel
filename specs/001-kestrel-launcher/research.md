@@ -666,6 +666,34 @@ in v1 would be two code paths for one job — Principle VII.
 
 ---
 
+## D-19: Updating, against a non-negotiable no-network rule — **added 2026-12-22**
+
+**The conflict**: FR-060 says Kestrel "MUST update itself through a user-initiated or
+user-approved mechanism". Principle I says any outbound socket in the launcher process is a bug by
+definition, and names an extension the owner installed as the only permitted source of network
+traffic. SC-016 tests exactly that. A launcher that fetches a version manifest satisfies FR-060 and
+breaks Principle I; these cannot both hold.
+
+**Decision**: the launcher never fetches anything. `kestrel update` prints the running version and
+hands the releases page to the browser. The browser makes the connection; the launcher makes none.
+
+**Rationale**: Principle I is marked NON-NEGOTIABLE and its own rationale anticipates this exact
+situation — that exceptions "arrive as a convenience inside an unrelated change". An update check is
+precisely that convenience. FR-060's substance is consent, not a built-in downloader, and consent is
+better served by the owner going to look than by a dialogue in front of a download that was going to
+happen anyway.
+
+**Cost, stated plainly**: Kestrel cannot tell the owner that a newer version exists. It can only
+report what they are running and where to look. An owner who never checks never learns. That is a
+real loss and it is accepted deliberately, because the alternative is a socket in the launcher that
+SC-016 would have to be weakened to permit.
+
+**What would change this**: a packaging channel that updates without the launcher doing anything —
+Homebrew, or the Mac App Store. Either moves the fetch to a process that is not Kestrel, satisfying
+both rules without a compromise.
+
+---
+
 ## Summary of open risks
 
 | ID | Risk | Severity | Spike |

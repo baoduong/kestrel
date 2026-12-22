@@ -46,6 +46,20 @@ pub enum StoreError {
     InvalidQuicklinkDestination(#[from] kestrel_core::DestinationError),
     #[error("quicklink not found: {0}")]
     QuicklinkNotFound(String),
+    #[error("invalid reverse-DNS extension id: {0}")]
+    InvalidExtensionId(String),
+    #[error("unsupported manifest schema version {0}; supported range: 1..=1")]
+    UnsupportedManifestVersion(i64),
+    #[error("extension not found: {0}")]
+    ExtensionNotFound(String),
+    #[error("finish pending cleanup for extension {0} before changing it")]
+    ExtensionCleanupPending(String),
+    #[error("no matching public preference declaration")]
+    PublicPreferenceMismatch,
+    #[error("duplicate preference declaration: {0}")]
+    DuplicateExtensionPreference(String),
+    #[error("cannot manage installed extensions from a temporary recovery database")]
+    TemporaryExtensionStore,
     #[error("SQLite selected journal mode {0} instead of WAL")]
     JournalMode(String),
 }
@@ -65,6 +79,7 @@ pub enum Recovery {
 #[derive(Debug)]
 pub struct Store {
     pub(crate) conn: Connection,
+    pub(crate) extension_data_root: Option<PathBuf>,
     recovery: Option<Recovery>,
 }
 
@@ -134,6 +149,7 @@ impl Store {
         Ok(Self {
             conn,
             recovery: None,
+            extension_data_root: Some(path.with_file_name("ext")),
         })
     }
 
@@ -147,6 +163,7 @@ impl Store {
                 path: path.into(),
                 reason,
             }),
+            extension_data_root: None,
         })
     }
 }

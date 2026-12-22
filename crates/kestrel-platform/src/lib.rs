@@ -24,3 +24,11 @@ pub mod permissions;
 pub mod windows;
 
 pub mod system;
+
+pub mod login_item;
+
+pub mod spotlight;
+
+pub mod instance;
+
+pub mod keychain;

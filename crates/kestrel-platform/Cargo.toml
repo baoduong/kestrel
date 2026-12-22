@@ -26,3 +26,7 @@ objc2-application-services = { version = "0.3", default-features = false, featur
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFBase", "CFRunLoop", "CFMachPort", "CFDictionary", "CFArray", "CFNumber"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGError", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSURL", "NSFileManager", "NSDictionary", "NSArray", "NSError", "NSValue", "NSDate", "NSDateFormatter", "NSFormatter", "NSLocale", "NSEnumerator"] }
+security-framework = "3.7.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

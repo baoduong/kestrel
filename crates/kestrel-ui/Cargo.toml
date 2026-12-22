@@ -17,6 +17,17 @@ all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 
 [dependencies]
+# Preferences (T133) persists through kestrel-store's existing JSON
+# preferences API rather than inventing a second mechanism, and presents the
+# hotkey types kestrel-platform already defines rather than duplicating them.
+global-hotkey = "0.11"
+kestrel-core = { version = "0.1.0", path = "../kestrel-core" }
+kestrel-platform = { version = "0.1.0", path = "../kestrel-platform" }
+kestrel-store = { version = "0.1.0", path = "../kestrel-store" }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWindow", "NSPanel", "NSView", "NSVisualEffectView", "NSResponder", "NSGraphics", "NSColor", "NSScreen", "NSEvent", "NSTextField", "NSControl", "NSText", "NSTextView", "NSFont", "NSCell", "NSTableView", "NSScrollView", "NSTableColumn", "NSParagraphStyle", "NSAttributedString", "objc2-core-foundation", "NSImage", "NSImageView", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSAppearance", "NSWindow", "NSPanel", "NSView", "NSVisualEffectView", "NSResponder", "NSGraphics", "NSColor", "NSScreen", "NSEvent", "NSTextField", "NSControl", "NSText", "NSTextView", "NSFont", "NSCell", "NSButton", "NSButtonCell", "NSPopUpButton", "NSMenu", "NSMenuItem", "NSTabView", "NSTabViewItem", "NSTableView", "NSTableHeaderView", "NSScrollView", "NSTableColumn", "NSParagraphStyle", "NSAttributedString", "objc2-core-foundation", "NSImage", "NSImageView", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSAttributedString", "NSDictionary", "NSValue", "NSRange", "NSGeometry", "NSObject", "NSRunLoop", "NSDate", "NSNotification", "NSThread"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

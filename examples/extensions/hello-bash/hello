@@ -1,0 +1,40 @@
+#!/bin/bash
+set -eu -o pipefail
+
+while IFS= read -r line; do
+  # Only a validated number and a fixed dispatch key cross into the shell.
+  # Keep preferences and other request data off the process command line.
+  dispatch=$(printf '%s\n' "$line" | /usr/bin/jq -Rr '
+    def integer: type == "number" and (tostring | test("^-?[0-9]+$"));
+    try (fromjson |
+      if type != "object" or .jsonrpc != "2.0" or (.method | type) != "string"
+        then "null invalid"
+      elif (has("id") | not) then "notification"
+      elif (.id | integer | not) then "null invalid"
+      else (.id | tostring) + " " + (
+        if .method == "shutdown" then "shutdown"
+        elif (.method == "initialize" or .method == "command.run" or .method == "action.run") and (.params | type) != "object" then "params"
+        elif .method == "initialize" then
+          if (.params.protocol_version | integer) then "initialize" else "params" end
+        elif .method == "command.run" then
+          if .params.command == "hello" then "hello" else "params" end
+        elif .method == "action.run" then
+          if [.params.command, .params.item, .params.action] == ["hello","greeting","copy"]
+          then "copy" else "params" end
+        else "unknown" end)
+      end) catch "null parse"')
+  id=${dispatch%% *}
+  case ${dispatch#* } in
+    notification) continue ;;
+    initialize) body='"result":{"protocol_version":1,"commands":["hello"]}' ;;
+    hello) body='"result":{"items":[{"id":"greeting","title":"Xin chào Việt Nam!","actions":[{"id":"copy","title":"Copy","primary":true}]}]}' ;;
+    copy) body='"result":{"effect":{"kind":"copy-text","text":"Xin chào Việt Nam!"}}' ;;
+    shutdown) body='"result":{}' ;;
+    unknown) body='"error":{"code":-32601,"message":"Unknown method"}' ;;
+    params) body='"error":{"code":-32602,"message":"Invalid parameters"}' ;;
+    invalid) body='"error":{"code":-32600,"message":"Invalid request"}' ;;
+    parse) body='"error":{"code":-32700,"message":"Malformed JSON"}' ;;
+  esac
+  printf '{"jsonrpc":"2.0","id":%s,%s}\n' "$id" "$body"
+  if [[ $dispatch == *' shutdown' ]]; then exit 0; fi
+done

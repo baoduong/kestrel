@@ -8,6 +8,9 @@
 //!
 //! Revisit if the list ever scrolls.
 
+mod spotlight;
+pub use spotlight::{FileEmptyState, empty_state_for_query, empty_state_for_scope};
+
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
@@ -122,6 +125,28 @@ impl ResultList {
             self.icons[index].setImage(None);
             let text = if index == 0 { message } else { "" };
             self.titles[index].setStringValue(&NSString::from_str(text));
+        }
+        self.paint_selection();
+    }
+
+    /// Shows one of the four file-search empty states (T137), two lines:
+    /// what is going on, then what to do about it. `set_message` collapses
+    /// to one line because the generic FR-008 empty state has one answer
+    /// ("try a different query"); the Spotlight states do not all share that
+    /// answer, so flattening them onto `set_message` would hide which one
+    /// applies and erase the only thing that distinguishes them.
+    pub fn set_file_search_state(&mut self, state: FileEmptyState) {
+        self.shown = 0;
+        self.selected = 0;
+        for index in 0..VISIBLE_ROWS {
+            self.icons[index].setImage(None);
+            let (title, subtitle) = if index == 0 {
+                (state.headline(), state.remedy())
+            } else {
+                ("", "")
+            };
+            self.titles[index].setStringValue(&NSString::from_str(title));
+            self.subtitles[index].setStringValue(&NSString::from_str(subtitle));
         }
         self.paint_selection();
     }

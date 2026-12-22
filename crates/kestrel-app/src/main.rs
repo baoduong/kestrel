@@ -13,6 +13,7 @@ use kestrel_core::snippets::SnippetContext;
 use kestrel_platform::apps::{self, App};
 use kestrel_platform::expansion::{self, Outcome};
 use kestrel_platform::hotkey::{Action, Binding, Hotkeys};
+use kestrel_platform::instance::Instance;
 use kestrel_platform::system;
 use kestrel_platform::watch::AppWatcher;
 use kestrel_platform::windows::{self, Frame};
@@ -36,8 +37,10 @@ const TICK: Duration = Duration::from_millis(40);
 const PANEL_WIDTH: f64 = 680.0;
 const LIST_HEIGHT: f64 = 348.0;
 
+mod logging;
 mod quicklink_cli;
 mod snippet_cli;
+mod update;
 
 fn main() {
     // `kestrel snippet ...` manages snippets and exits. Anything else starts
@@ -46,8 +49,16 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("snippet") => std::process::exit(snippet_cli::run(&args[1..])),
         Some("quicklink") => std::process::exit(quicklink_cli::run(&args[1..])),
+        Some("update") => std::process::exit(check_for_updates()),
         _ => {}
     }
+
+    // Two launchers fight over the hotkey and open the same database twice,
+    // so the second asks the first to show itself and leaves.
+    let Ok(instance) = Instance::acquire() else {
+        eprintln!("kestrel: already running; asked the running copy to open");
+        std::process::exit(0);
+    };
 
     let Some(mtm) = MainThreadMarker::new() else {
         eprintln!("kestrel must run on the main thread");
@@ -57,6 +68,7 @@ fn main() {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
+    logging::init();
     let (mut store, mut catalog) = open_store_and_catalog();
 
     // A failed watch costs live updates, never the launcher: the owner would
@@ -79,6 +91,7 @@ fn main() {
     };
     let mut restore = RestoreState::default();
     let mut trust = permissions::TrustWatcher::new();
+    let mut summons = SummonRequests::default();
 
     let mut surface = Surface::new(mtm);
 
@@ -95,7 +108,7 @@ fn main() {
             tap.as_ref(),
             expansion_enabled,
             &exclusions,
-            &catalog.snippets,
+            &catalog,
             surface.open,
         );
 
@@ -111,7 +124,7 @@ fn main() {
             eprintln!("kestrel: Accessibility granted; window management is live");
         }
 
-        if dispatch_hotkeys(&hotkeys, &mut restore, &trust, mtm) {
+        if dispatch_hotkeys(&hotkeys, &mut restore, &trust, mtm) || summons.take(&instance) {
             if surface.open {
                 surface.dismiss();
             } else {
@@ -172,6 +185,11 @@ impl Catalog {
             &self.rules,
         )) {
             self.corpus = rebuilt;
+        } else {
+            logging::record(&logging::Event::FeatureFailure(
+                logging::Feature::Search,
+                std::io::ErrorKind::Other,
+            ));
         }
     }
 }
@@ -290,6 +308,54 @@ fn exclusions(store: Option<&Store>) -> Exclusions {
             .unwrap_or_default()
     };
     Exclusions::new(read("excluded_apps"), read("excluded_folders"))
+}
+
+/// Shows the running version and opens the releases page.
+///
+/// Kestrel never fetches a version manifest: Principle I makes an outbound
+/// socket in this process a bug, so the browser does the connecting and the
+/// owner sees what is on offer before anything is downloaded (FR-060).
+fn check_for_updates() -> i32 {
+    println!("Kestrel {}", update::current_version());
+    match update::open_releases_page() {
+        Ok(()) => {
+            println!("Opened the releases page in your browser.");
+            0
+        }
+        Err(error) => {
+            eprintln!("kestrel: {error}");
+            1
+        }
+    }
+}
+
+/// Polls for another launch asking this one to open.
+///
+/// Throttled rather than checked every frame: it is a filesystem probe, the
+/// request is rare, and a tenth of a second is below what anyone notices
+/// between pressing the hotkey and the panel appearing.
+struct SummonRequests {
+    last_checked: std::time::Instant,
+}
+
+impl Default for SummonRequests {
+    fn default() -> Self {
+        Self {
+            last_checked: std::time::Instant::now(),
+        }
+    }
+}
+
+impl SummonRequests {
+    const INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+    fn take(&mut self, instance: &Instance) -> bool {
+        if self.last_checked.elapsed() < Self::INTERVAL {
+            return false;
+        }
+        self.last_checked = std::time::Instant::now();
+        instance.take_summon_request()
+    }
 }
 
 /// The panel and everything whose state changes with it.
@@ -487,6 +553,10 @@ impl Surface {
 
         if let Err(error) = apps::launch(app) {
             eprintln!("kestrel: {error}");
+            logging::record(&logging::Event::FeatureFailure(
+                logging::Feature::Launcher,
+                std::io::ErrorKind::Other,
+            ));
             return Activation::Done;
         }
 
@@ -676,14 +746,34 @@ fn open_quicklink(link: &kestrel_store::Quicklink, argument: &str) {
         link.opens_with.as_deref(),
     ) {
         eprintln!("kestrel: {}: {error}", link.name);
+        logging::record(&logging::Event::FeatureFailure(
+            logging::Feature::Quicklinks,
+            std::io::ErrorKind::Other,
+        ));
     }
 }
 
 /// Runs a system command, reporting a refused permission by name rather than
 /// leaving the owner with a command that silently did nothing (FR-058).
 fn run_system_command(command: system::Command) {
-    if let Err(error) = command.run() {
-        eprintln!("kestrel: {}: {error}", command.title());
+    let Err(error) = command.run() else {
+        return;
+    };
+    eprintln!("kestrel: {}: {error}", command.title());
+
+    match error {
+        system::CommandError::AutomationDenied { .. } => {
+            logging::record(&logging::Event::PermissionDenied(
+                logging::Permission::Automation,
+                logging::GrantFailure::Denied,
+            ));
+        }
+        system::CommandError::Failed { .. } => {
+            logging::record(&logging::Event::FeatureFailure(
+                logging::Feature::System,
+                std::io::ErrorKind::Other,
+            ));
+        }
     }
 }
 
@@ -699,6 +789,10 @@ fn insert_snippet(id: &str, snippets: &[kestrel_store::Snippet]) {
     let (text, caret_from_end) = resolve_snippet(snippet);
     if let Err(error) = insertion::insert(&text, caret_from_end) {
         eprintln!("kestrel: {error}");
+        logging::record(&logging::Event::FeatureFailure(
+            logging::Feature::Snippets,
+            std::io::ErrorKind::Other,
+        ));
     }
 }
 
@@ -710,7 +804,15 @@ fn insert_snippet(id: &str, snippets: &[kestrel_store::Snippet]) {
 fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
     let date = datetime::today();
     let time = datetime::now();
-    let clipboard = clipboard::read_text().unwrap_or_default();
+    // A clipboard that will not read turns {clipboard} into nothing, which
+    // looks like an empty clipboard rather than a failure. Worth recording.
+    let clipboard = clipboard::read_text().unwrap_or_else(|| {
+        logging::record(&logging::Event::FeatureFailure(
+            logging::Feature::Clipboard,
+            std::io::ErrorKind::Other,
+        ));
+        String::new()
+    });
     let context = SnippetContext {
         date: &date,
         time: &time,
@@ -736,6 +838,11 @@ fn open_store_and_catalog() -> (Option<Store>, Catalog) {
         Ok(store) => Some(store),
         Err(error) => {
             eprintln!("kestrel: running without learned ranking: {error}");
+            logging::record(&logging::Event::FeatureFailure(
+                logging::Feature::Store,
+                std::io::ErrorKind::Other,
+            ));
+            let _ = error;
             None
         }
     };
@@ -823,6 +930,10 @@ fn apply_layout(
 ) {
     if !trust.trusted() {
         eprintln!("kestrel: window management needs Accessibility; grant it in System Settings");
+        logging::record(&logging::Event::PermissionDenied(
+            logging::Permission::Accessibility,
+            logging::GrantFailure::Denied,
+        ));
         return;
     }
 
@@ -866,6 +977,10 @@ fn apply_layout(
 
     if let Err(error) = windows::set_frame(&window, to_frame(target), mtm) {
         eprintln!("kestrel: {error}");
+        logging::record(&logging::Event::FeatureFailure(
+            logging::Feature::Windows,
+            std::io::ErrorKind::Other,
+        ));
     }
 }
 
@@ -914,6 +1029,10 @@ fn start_expansion(store: Option<&Store>) -> (Option<expansion::Tap>, bool, Vec<
     let tap = expansion::Tap::start();
     if tap.is_none() {
         eprintln!("kestrel: keyword expansion is off; grant Input Monitoring to enable it");
+        logging::record(&logging::Event::PermissionDenied(
+            logging::Permission::InputMonitoring,
+            logging::GrantFailure::Denied,
+        ));
     }
     let enabled = store.is_some_and(|store| store.expansion_enabled().unwrap_or(true));
     let exclusions = store
@@ -935,7 +1054,7 @@ fn tick_expansion(
     tap: Option<&expansion::Tap>,
     enabled: bool,
     exclusions: &[String],
-    snippets: &[kestrel_store::Snippet],
+    catalog: &Catalog,
     panel_open: bool,
 ) {
     let Some(tap) = tap else { return };
@@ -950,7 +1069,8 @@ fn tick_expansion(
         focus::frontmost_bundle_id,
         exclusions,
         |keyword| {
-            snippets
+            catalog
+                .snippets
                 .iter()
                 .find(|snippet| snippet.keyword.as_deref() == Some(keyword))
                 .map(resolve_snippet)
@@ -963,6 +1083,14 @@ fn tick_expansion(
         }
         Some(Outcome::Failed { keyword, error }) => {
             eprintln!("kestrel: could not expand '{keyword}': {error}");
+            // FR-065 wants the target application named, not just that an
+            // insertion failed: which application refused it is the whole
+            // diagnostic.
+            if let Some(app) = focus::frontmost_bundle_id()
+                .and_then(|id| catalog.installed.iter().find(|a| a.bundle_id == id))
+            {
+                logging::record(&logging::Event::InsertionFailure(app, &error));
+            }
         }
         Some(Outcome::Expanded(_)) | None => {}
     }

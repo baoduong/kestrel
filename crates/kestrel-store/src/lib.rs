@@ -5,6 +5,7 @@
 
 mod aliases;
 mod db;
+pub mod extensions;
 mod migrations;
 mod preferences;
 mod quicklinks;
