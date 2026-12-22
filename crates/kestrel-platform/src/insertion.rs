@@ -117,10 +117,33 @@ pub fn delete_backwards(count: usize) -> Result<(), InsertError> {
     Ok(())
 }
 
+/// Splits UTF-16 units into event-sized pieces without ever cutting a
+/// surrogate pair.
+///
+/// A character outside the BMP — an emoji, say — is two UTF-16 units. A
+/// fixed-width split lands between them often enough, and each half is then
+/// an unpaired surrogate: the receiving application is handed two replacement
+/// characters instead of the one the owner typed.
+fn chunk_units(units: &[u16], limit: usize) -> Vec<&[u16]> {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+
+    while start < units.len() {
+        let mut end = (start + limit).min(units.len());
+        // A high surrogate at the end has its partner in the next piece.
+        if end < units.len() && (0xD800..=0xDBFF).contains(&units[end - 1]) {
+            end -= 1;
+        }
+        pieces.push(&units[start..end]);
+        start = end;
+    }
+    pieces
+}
+
 fn type_text(source: &CGEventSource, text: &str) -> Result<(), InsertError> {
     let units: Vec<u16> = text.encode_utf16().collect();
 
-    for chunk in units.chunks(MAX_UNITS_PER_EVENT) {
+    for chunk in chunk_units(&units, MAX_UNITS_PER_EVENT) {
         // Both the press and the release carry the text. Sending it only on
         // the press leaves some applications with nothing.
         for down in [true, false] {
@@ -182,6 +205,57 @@ fn tap_key(source: &CGEventSource, key: u16, flags: CGEventFlags) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rebuilds the text from the pieces as the receiving application sees
+    /// it: each piece is decoded on its own, because each arrives as its own
+    /// event.
+    fn as_received(units: &[u16], limit: usize) -> String {
+        chunk_units(units, limit)
+            .iter()
+            .map(|piece| String::from_utf16_lossy(piece))
+            .collect()
+    }
+
+    #[test]
+    fn an_emoji_straddling_a_chunk_boundary_is_not_cut_in_half() {
+        // Nineteen ASCII units put the emoji's two UTF-16 units across a
+        // twenty-unit boundary. A fixed-width split hands the application
+        // two unpaired surrogates and it shows two replacement characters.
+        let text = format!("{}🙂tail", "x".repeat(19));
+        let units: Vec<u16> = text.encode_utf16().collect();
+        assert_eq!(as_received(&units, 20), text);
+    }
+
+    #[test]
+    fn no_piece_ever_ends_on_a_lone_high_surrogate() {
+        // Walked across every boundary offset rather than one lucky case.
+        for prefix in 0..40 {
+            let text = format!("{}🙂{}", "x".repeat(prefix), "y".repeat(5));
+            let units: Vec<u16> = text.encode_utf16().collect();
+            for piece in chunk_units(&units, 20) {
+                let last = *piece.last().expect("pieces are never empty");
+                assert!(
+                    !(0xD800..=0xDBFF).contains(&last),
+                    "a piece ended on a high surrogate at prefix {prefix}"
+                );
+            }
+            assert_eq!(as_received(&units, 20), text, "prefix {prefix}");
+        }
+    }
+
+    #[test]
+    fn vietnamese_text_is_unaffected_because_it_stays_inside_the_bmp() {
+        let text = "Xin chào, đây là một đoạn văn bản tiếng Việt khá dài để cắt".to_owned();
+        let units: Vec<u16> = text.encode_utf16().collect();
+        assert_eq!(as_received(&units, 20), text);
+    }
+
+    #[test]
+    fn the_pieces_still_cover_everything_exactly_once() {
+        let units: Vec<u16> = "abcdefghij".repeat(7).encode_utf16().collect();
+        let rejoined: Vec<u16> = chunk_units(&units, 20).concat();
+        assert_eq!(rejoined, units);
+    }
 
     #[test]
     fn empty_text_is_a_no_op() {
