@@ -145,7 +145,9 @@ A preference of `type = "secret"`:
 
 Parsed with `serde` and `#[serde(deny_unknown_fields)]`, so a typo is an error rather than a
 silently ignored field. A JSON Schema is generated from the same Rust types with `schemars`, so
-editors can validate and autocomplete against it.
+editors can validate and autocomplete against it. It is published at
+`crates/kestrel-ext/contracts/kestrel-extension.schema.json`, and a test fails if it drifts from
+the types, so what you validate against is what Kestrel actually parses.
 
 Checks the type system cannot express live in a `validate()` function, which is what satisfies
 FR-050:

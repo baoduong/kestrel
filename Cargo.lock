@@ -643,6 +643,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-integration"
+version = "0.1.0"
+
+[[package]]
 name = "kestrel-platform"
 version = "0.1.0"
 dependencies = [

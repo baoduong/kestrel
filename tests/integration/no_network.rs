@@ -1,5 +1,4 @@
-//! Run from the workspace root after `cargo build --release -p kestrel-app -p kestrel-bench`:
-//! `rustc --edition 2024 --test tests/integration/no_network.rs -o target/no_network && target/no_network --nocapture`
+//! Zero outbound connections from the launcher (SC-016, Principle I).
 //!
 //! Seatbelt checks outbound IP operations in the kernel, starting at exec. A
 //! forbidden attempt kills even a client that ignores socket errors or exits
@@ -53,7 +52,25 @@ fn headless_features_make_no_outbound_connections() -> Result<(), Box<dyn std::e
     let path = std::env::temp_dir().join(format!("kestrel-network-{}", std::process::id()));
     std::fs::create_dir(&path)?;
     let home = Home(path);
-    let release = Path::new("target/release");
+    // Resolved from the manifest rather than the working directory: cargo
+    // runs a test from its package root, so a relative "target/release"
+    // would point inside tests/integration.
+    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release");
+    // Built here rather than assumed: this test exercises the shipped
+    // binaries, and a gate that only passes when someone remembered to build
+    // them first is a gate that reports on the wrong thing.
+    let built = Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--release",
+            "-p",
+            "kestrel-app",
+            "-p",
+            "kestrel-bench",
+        ])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .status()?;
+    assert!(built.success(), "could not build the release binaries");
     let cases: &[(&str, &[&str])] = &[
         (
             "kestrel-app",
