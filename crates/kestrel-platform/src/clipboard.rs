@@ -26,6 +26,23 @@ pub fn write_text(text: &str) {
     );
 }
 
+/// Writes text the owner did not ask to keep.
+///
+/// Used when a long snippet is routed through the pasteboard instead of
+/// synthesised keystrokes. The transient marker is the convention other
+/// clipboard managers honour, so the borrowed item does not end up in their
+/// history. Kestrel keeps no history of its own, but polluting someone else's
+/// is still rude.
+pub fn write_transient(text: &str) {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    pasteboard.clearContents();
+    pasteboard.setString_forType(
+        &NSString::from_str(text),
+        ns_string!("public.utf8-plain-text"),
+    );
+    pasteboard.setString_forType(ns_string!(""), ns_string!("org.nspasteboard.TransientType"));
+}
+
 /// The current pasteboard text, if it holds any.
 #[must_use]
 pub fn read_text() -> Option<String> {

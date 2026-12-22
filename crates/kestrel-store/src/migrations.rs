@@ -2,18 +2,18 @@
 
 use rusqlite::Connection;
 
-use crate::{StoreError, aliases, preferences, usage};
+use crate::{StoreError, aliases, preferences, snippets, usage};
 
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
-pub(crate) fn check_version(conn: &Connection) -> Result<bool, StoreError> {
+pub(crate) fn check_version(conn: &Connection) -> Result<u64, StoreError> {
     let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='meta')",
         [],
         |r| r.get(0),
     )?;
     if !exists {
-        return Ok(false);
+        return Ok(0);
     }
     let version: String = conn
         .query_row(
@@ -36,18 +36,22 @@ pub(crate) fn check_version(conn: &Connection) -> Result<bool, StoreError> {
             supported: VERSION,
         });
     }
-    Ok(found == VERSION)
+    Ok(found)
 }
 
 pub(crate) fn initialize(conn: &mut Connection) -> Result<(), StoreError> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if !check_version(&tx)? {
+    let version = check_version(&tx)?;
+    if version == 0 {
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT",
         )?;
         tx.execute_batch(preferences::SCHEMA)?;
         tx.execute_batch(usage::SCHEMA)?;
         tx.execute_batch(aliases::SCHEMA)?;
+    }
+    if version < 2 {
+        tx.execute_batch(snippets::SCHEMA)?;
         tx.execute(
             "INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?1)",
             [VERSION.to_string()],

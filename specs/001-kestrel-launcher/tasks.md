@@ -156,21 +156,21 @@ stories are built is a rewrite, not a refactor.
 
 ### Storage and model
 
-- [ ] T062 [US3] Implement the `snippets` table in `crates/kestrel-store/src/snippets.rs` citing data-model.md `Snippet.id`, `Snippet.name` (non-empty), `Snippet.body`, `Snippet.keyword` (unique where non-NULL) and `Snippet.group_label`
-- [ ] T063 [US3] Implement keyword validation in `crates/kestrel-store/src/snippets.rs` citing data-model.md `Snippet.keyword` — this task narrows the canonical rule only by rejecting at save time with the conflict named *before* the unique index fires, so the message is useful (FR-031)
-- [ ] T064 [P] [US3] Implement CRUD plus duplicate for snippets in `crates/kestrel-store/src/snippets.rs` (FR-027)
-- [ ] T065 [US3] Add the crash-durability test in `crates/kestrel-store/tests/durability.rs` — kill mid-write, restart, assert at most the in-flight record lost (SC-018)
-- [ ] T066 [US3] Implement corrupted-store recovery in `crates/kestrel-store/src/db.rs` — start on an empty recoverable state reporting what was lost, never refuse to launch (spec edge case)
+- [X] T062 [US3] Implement the `snippets` table in `crates/kestrel-store/src/snippets.rs` citing data-model.md `Snippet.id`, `Snippet.name` (non-empty), `Snippet.body`, `Snippet.keyword` (unique where non-NULL) and `Snippet.group_label`
+- [X] T063 [US3] Implement keyword validation in `crates/kestrel-store/src/snippets.rs` citing data-model.md `Snippet.keyword` — this task narrows the canonical rule only by rejecting at save time with the conflict named *before* the unique index fires, so the message is useful (FR-031)
+- [X] T064 [P] [US3] Implement CRUD plus duplicate for snippets in `crates/kestrel-store/src/snippets.rs` (FR-027)
+- [X] T065 [US3] Add the crash-durability test in `crates/kestrel-store/tests/durability.rs` — kill mid-write, restart, assert at most the in-flight record lost (SC-018)
+- [X] T066 [US3] Implement corrupted-store recovery in `crates/kestrel-store/src/db.rs` — start on an empty recoverable state reporting what was lost, never refuse to launch (spec edge case)
 
 ### Placeholders and insertion
 
-- [ ] T067 [P] [US3] Implement placeholder resolution for `{date}`, `{time}`, `{clipboard}` and `{cursor}` in `crates/kestrel-core/src/snippets.rs` (FR-030)
-- [ ] T068 [US3] Treat an unrecognized placeholder as literal text in `crates/kestrel-core/src/snippets.rs` — a snippet containing `{foo}` probably means `{foo}`
-- [ ] T069 [P] [US3] Implement current-clipboard read in `crates/kestrel-platform/src/clipboard.rs` for the `{clipboard}` placeholder — the current item only, no history
-- [ ] T070 [US3] Implement text insertion via `CGEventKeyboardSetUnicodeString` chunked to ≤20 UTF-16 units in `crates/kestrel-platform/src/insertion.rs` per research.md D-06; requires Accessibility
-- [ ] T071 [US3] Implement the long-body fallback in `crates/kestrel-platform/src/insertion.rs` — save pasteboard, write, ⌘V, restore after 100-300 ms, marking the temporary item `org.nspasteboard.TransientType` so other clipboard managers the owner runs do not record it
-- [ ] T072 [US3] Implement final caret placement from the `{cursor}` marker in `crates/kestrel-platform/src/insertion.rs`
-- [ ] T073 [US3] Surface snippets as `SearchableItem`s and wire launcher insertion in `crates/kestrel-app/src/main.rs` (FR-028)
+- [X] T067 [P] [US3] Implement placeholder resolution for `{date}`, `{time}`, `{clipboard}` and `{cursor}` in `crates/kestrel-core/src/snippets.rs` (FR-030)
+- [X] T068 [US3] Treat an unrecognized placeholder as literal text in `crates/kestrel-core/src/snippets.rs` — a snippet containing `{foo}` probably means `{foo}`
+- [X] T069 [P] [US3] Implement current-clipboard read in `crates/kestrel-platform/src/clipboard.rs` for the `{clipboard}` placeholder — the current item only, no history
+- [X] T070 [US3] Implement text insertion via `CGEventKeyboardSetUnicodeString` chunked to ≤20 UTF-16 units in `crates/kestrel-platform/src/insertion.rs` per research.md D-06; requires Accessibility
+- [X] T071 [US3] Implement the long-body fallback in `crates/kestrel-platform/src/insertion.rs` — save pasteboard, write, ⌘V, restore after 100-300 ms, marking the temporary item `org.nspasteboard.TransientType` so other clipboard managers the owner runs do not record it
+- [X] T072 [US3] Implement final caret placement from the `{cursor}` marker in `crates/kestrel-platform/src/insertion.rs`
+- [X] T073 [US3] Surface snippets as `SearchableItem`s and wire launcher insertion in `crates/kestrel-app/src/main.rs` (FR-028)
 
 ### Keyword expansion — the unreliable half, built last
 

@@ -1,6 +1,6 @@
 use std::{fs, process::Command};
 
-use kestrel_store::{Recovery, Store, StoreError};
+use kestrel_store::{Recovery, SnippetDraft, Store, StoreError};
 use rusqlite::Connection;
 use serde_json::json;
 use tempfile::tempdir;
@@ -135,7 +135,7 @@ fn newer_schema_is_named_and_left_intact() {
         Store::open_at(path),
         Err(StoreError::NewerSchemaVersion {
             found: 99,
-            supported: 1
+            supported: 2
         })
     ));
     let version: String = conn
@@ -153,7 +153,7 @@ fn corrupted_file_is_preserved_and_replaced_with_a_durable_empty_store() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("kestrel.db");
     fs::write(&path, b"damaged database").unwrap();
-    let store = Store::open_at(&path).unwrap();
+    let mut store = Store::open_at(&path).unwrap();
     let Some(Recovery::Replaced { backup, .. }) = store.recovery() else {
         panic!("missing backup location")
     };
@@ -162,10 +162,20 @@ fn corrupted_file_is_preserved_and_replaced_with_a_durable_empty_store() {
         b"damaged database"
     );
     assert_eq!(store.preference("new").unwrap(), None);
+    assert_eq!(store.list_snippets().unwrap(), []);
+    let snippet = store
+        .create_snippet(SnippetDraft {
+            name: "After recovery",
+            body: "Saved",
+            keyword: None,
+            group_label: None,
+        })
+        .unwrap();
     store.set_preference("new", &json!({"limit":8})).unwrap();
     drop(store);
     let reopened = Store::open_at(path).unwrap();
     assert!(reopened.recovery().is_none());
+    assert_eq!(reopened.list_snippets().unwrap(), [snippet]);
     assert_eq!(
         reopened.preference("new").unwrap(),
         Some(json!({"limit":8}))

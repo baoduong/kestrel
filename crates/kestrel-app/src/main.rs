@@ -6,10 +6,11 @@ use kestrel_core::calc;
 use kestrel_core::corpus::{Corpus, Exclusions, ItemId, SearchableItem};
 use kestrel_core::matcher::Matcher;
 use kestrel_core::ranking::{UsageHistory, UsageRecord};
+use kestrel_core::snippets::SnippetContext;
 use kestrel_platform::apps::{self, App};
-use kestrel_platform::clipboard;
 use kestrel_platform::hotkey::{Binding, Hotkey};
 use kestrel_platform::watch::AppWatcher;
+use kestrel_platform::{clipboard, datetime, insertion};
 use kestrel_store::Store;
 use kestrel_ui::panel::Panel;
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
@@ -28,7 +29,16 @@ const TICK: Duration = Duration::from_millis(40);
 const PANEL_WIDTH: f64 = 680.0;
 const LIST_HEIGHT: f64 = 348.0;
 
+mod snippet_cli;
+
 fn main() {
+    // `kestrel snippet ...` manages snippets and exits. Anything else starts
+    // the agent, which is what a launcher does when launched normally.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("snippet") {
+        std::process::exit(snippet_cli::run(&args[1..]));
+    }
+
     let Some(mtm) = MainThreadMarker::new() else {
         eprintln!("kestrel must run on the main thread");
         std::process::exit(1);
@@ -47,13 +57,7 @@ fn main() {
         }
     };
 
-    // Exclusions come from the store, so they must be read before the first
-    // corpus is built or the owner's hidden applications appear until the
-    // first rescan.
-    let rules = exclusions(store.as_ref());
-
-    let mut installed = apps::discover();
-    let Ok(mut corpus) = Corpus::try_from(items(&installed, &rules)) else {
+    let Some(mut catalog) = Catalog::load(store.as_ref()) else {
         eprintln!("kestrel: could not build the search corpus");
         std::process::exit(1);
     };
@@ -90,7 +94,7 @@ fn main() {
 
     eprintln!(
         "kestrel ready: {} applications, press {}",
-        installed.len(),
+        catalog.installed.len(),
         binding.describe()
     );
 
@@ -101,10 +105,7 @@ fn main() {
         // summon would land straight on the interaction path that SC-002
         // constrains, and the owner cannot see a corpus change mid-query.
         if !open && watcher.as_ref().is_some_and(AppWatcher::take_stale) {
-            installed = apps::discover();
-            if let Ok(rebuilt) = Corpus::try_from(items(&installed, &rules)) {
-                corpus = rebuilt;
-            }
+            catalog.reload(store.as_ref());
         }
 
         if hotkey.pressed() {
@@ -116,11 +117,10 @@ fn main() {
                 open = true;
                 refresh(
                     &mut matcher,
-                    &corpus,
                     &field,
                     &mut list,
                     &mut shown,
-                    &installed,
+                    &catalog,
                     store.as_ref(),
                 );
             }
@@ -133,11 +133,10 @@ fn main() {
         if field.take_dirty() {
             refresh(
                 &mut matcher,
-                &corpus,
                 &field,
                 &mut list,
                 &mut shown,
-                &installed,
+                &catalog,
                 store.as_ref(),
             );
         }
@@ -148,10 +147,46 @@ fn main() {
                 Command::MoveUp => list.move_up(),
                 Command::Dismiss => dismiss(&panel, &field, &mut open),
                 Command::Activate => {
-                    activate(&list, &shown, &installed, &field, &mut store);
+                    activate(&list, &shown, &catalog, &field, &mut store);
                     dismiss(&panel, &field, &mut open);
                 }
             }
+        }
+    }
+}
+
+/// Everything searchable, rebuilt together.
+///
+/// These four move as one: a rescan replaces the applications and snippets,
+/// and the corpus is derived from both under the same exclusion rules.
+/// Threading them separately through every call was how `refresh` and
+/// `render` each reached eight parameters.
+struct Catalog {
+    corpus: Corpus,
+    installed: Vec<App>,
+    snippets: Vec<kestrel_store::Snippet>,
+    rules: Exclusions,
+}
+
+impl Catalog {
+    fn load(store: Option<&Store>) -> Option<Self> {
+        let rules = exclusions(store);
+        let installed = apps::discover();
+        let snippets = load_snippets(store);
+        let corpus = Corpus::try_from(items(&installed, &snippets, &rules)).ok()?;
+        Some(Self {
+            corpus,
+            installed,
+            snippets,
+            rules,
+        })
+    }
+
+    fn reload(&mut self, store: Option<&Store>) {
+        self.installed = apps::discover();
+        self.snippets = load_snippets(store);
+        if let Ok(rebuilt) = Corpus::try_from(items(&self.installed, &self.snippets, &self.rules)) {
+            self.corpus = rebuilt;
         }
     }
 }
@@ -164,10 +199,15 @@ fn main() {
 enum Hit {
     Calculation { plain: String },
     Application(ItemId),
+    Snippet { id: String },
 }
 
-fn items(installed: &[App], rules: &Exclusions) -> Vec<SearchableItem> {
-    installed
+fn items(
+    installed: &[App],
+    snippets: &[kestrel_store::Snippet],
+    rules: &Exclusions,
+) -> Vec<SearchableItem> {
+    let apps = installed
         .iter()
         .map(|app| {
             let id = ItemId::App(app.bundle_id.clone());
@@ -180,8 +220,38 @@ fn items(installed: &[App], rules: &Exclusions) -> Vec<SearchableItem> {
             title: app.name.clone(),
             subtitle: Some(app.bundle_id.clone()),
             keywords: Vec::new(),
-        })
-        .collect()
+        });
+
+    let snippets = snippets.iter().map(|snippet| SearchableItem {
+        id: ItemId::Snippet(snippet.id.clone()),
+        title: snippet.name.clone(),
+        subtitle: Some(preview(&snippet.body)),
+        // The keyword is searchable too: the owner who assigned it is the one
+        // most likely to type it looking for the snippet.
+        keywords: snippet.keyword.clone().into_iter().collect(),
+    });
+
+    apps.chain(snippets).collect()
+}
+
+/// Snippets the owner has saved. A store that will not read them costs the
+/// feature, never the launcher.
+fn load_snippets(store: Option<&Store>) -> Vec<kestrel_store::Snippet> {
+    store
+        .map(|s| s.list_snippets().unwrap_or_default())
+        .unwrap_or_default()
+}
+
+/// One line of a snippet body, for the result row.
+fn preview(body: &str) -> String {
+    const MAX: usize = 60;
+    let line = body.lines().next().unwrap_or_default().trim();
+    if line.chars().count() > MAX {
+        let cut: String = line.chars().take(MAX).collect();
+        format!("{cut}...")
+    } else {
+        line.to_owned()
+    }
 }
 
 /// Reads the owner's exclusion lists (FR-014). Absent or malformed settings
@@ -214,17 +284,16 @@ fn dismiss(panel: &Panel, field: &QueryField, open: &mut bool) {
 /// key cannot spin here; the next tick takes what is left.
 fn refresh(
     matcher: &mut Matcher,
-    corpus: &Corpus,
     field: &QueryField,
     list: &mut ResultList,
     shown: &mut Vec<Hit>,
-    installed: &[App],
+    catalog: &Catalog,
     store: Option<&Store>,
 ) {
     const MAX_CATCHUP: usize = 4;
 
     for _ in 0..MAX_CATCHUP {
-        let rendered = render(matcher, corpus, field, list, shown, installed, store);
+        let rendered = render(matcher, field, list, shown, catalog, store);
         if rendered == field.query() {
             return;
         }
@@ -233,11 +302,10 @@ fn refresh(
 
 fn render(
     matcher: &mut Matcher,
-    corpus: &Corpus,
     field: &QueryField,
     list: &mut ResultList,
     shown: &mut Vec<Hit>,
-    installed: &[App],
+    catalog: &Catalog,
     store: Option<&Store>,
 ) -> String {
     let query = field.query();
@@ -245,7 +313,7 @@ fn render(
     let usage = history(store, &query);
     let alias = alias_target(store, &query);
 
-    let results = matcher.search(corpus, &query, &usage, now, alias.as_ref());
+    let results = matcher.search(&catalog.corpus, &query, &usage, now, alias.as_ref());
 
     shown.clear();
     let mut rows = Vec::with_capacity(VISIBLE_ROWS);
@@ -266,10 +334,24 @@ fn render(
     }
 
     for result in results.iter().take(VISIBLE_ROWS - rows.len()) {
+        if let ItemId::Snippet(id) = &result.item_id {
+            let Some(snippet) = catalog.snippets.iter().find(|s| &s.id == id) else {
+                continue;
+            };
+            rows.push(Row {
+                title: snippet.name.clone(),
+                subtitle: Some(preview(&snippet.body)),
+                highlights: result.indices.clone(),
+                icon_path: None,
+            });
+            shown.push(Hit::Snippet { id: id.clone() });
+            continue;
+        }
+
         let ItemId::App(bundle_id) = &result.item_id else {
             continue;
         };
-        let Some(app) = installed.iter().find(|a| &a.bundle_id == bundle_id) else {
+        let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
             continue;
         };
         rows.push(Row {
@@ -298,7 +380,7 @@ fn render(
 fn activate(
     list: &ResultList,
     shown: &[Hit],
-    installed: &[App],
+    catalog: &Catalog,
     field: &QueryField,
     store: &mut Option<Store>,
 ) {
@@ -310,10 +392,14 @@ fn activate(
             clipboard::write_text(plain);
             return;
         }
+        Hit::Snippet { id } => {
+            insert_snippet(id, &catalog.snippets);
+            return;
+        }
         Hit::Application(ItemId::App(bundle_id)) => bundle_id,
         Hit::Application(_) => return,
     };
-    let Some(app) = installed.iter().find(|a| &a.bundle_id == bundle_id) else {
+    let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
         return;
     };
 
@@ -328,6 +414,37 @@ fn activate(
         && let Err(error) = store.record_selection(bundle_id, &field.query(), now_seconds())
     {
         eprintln!("kestrel: could not record selection: {error}");
+    }
+}
+
+/// Resolves a snippet's placeholders and types it into the application that
+/// had focus before the panel was summoned.
+///
+/// The clock and the clipboard are read here because `kestrel-core` resolves
+/// placeholders without touching either.
+fn insert_snippet(id: &str, snippets: &[kestrel_store::Snippet]) {
+    let Some(snippet) = snippets.iter().find(|s| s.id == id) else {
+        return;
+    };
+
+    let date = datetime::today();
+    let time = datetime::now();
+    let clipboard = clipboard::read_text().unwrap_or_default();
+    let context = SnippetContext {
+        date: &date,
+        time: &time,
+        clipboard: &clipboard,
+    };
+
+    let resolved = kestrel_core::snippets::resolve(&snippet.body, &context);
+    let caret_from_end = resolved
+        .text
+        .encode_utf16()
+        .count()
+        .saturating_sub(resolved.caret_utf16);
+
+    if let Err(error) = insertion::insert(&resolved.text, caret_from_end) {
+        eprintln!("kestrel: {error}");
     }
 }
 

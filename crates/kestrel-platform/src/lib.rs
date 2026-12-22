@@ -10,3 +10,7 @@ pub mod apps;
 pub mod watch;
 
 pub mod clipboard;
+
+pub mod insertion;
+
+pub mod datetime;

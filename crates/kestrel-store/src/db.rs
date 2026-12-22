@@ -24,6 +24,14 @@ pub enum StoreError {
     InvalidAlias,
     #[error("alias already exists: {0}")]
     DuplicateAlias(String),
+    #[error("enter a non-empty snippet name")]
+    InvalidSnippetName,
+    #[error("a snippet keyword must contain at least two characters and no whitespace")]
+    InvalidSnippetKeyword,
+    #[error("keyword '{keyword}' already belongs to snippet '{name}'")]
+    DuplicateSnippetKeyword { keyword: String, name: String },
+    #[error("snippet not found: {0}")]
+    SnippetNotFound(String),
     #[error("SQLite selected journal mode {0} instead of WAL")]
     JournalMode(String),
 }
@@ -31,11 +39,11 @@ pub enum StoreError {
 #[derive(Debug, Error)]
 pub enum Recovery {
     #[error(
-        "Previous preferences, aliases and usage are unavailable ({reason}). Original files saved in {backup:?}."
+        "Previous preferences, aliases, snippets and usage are unavailable ({reason}). Original files saved in {backup:?}."
     )]
     Replaced { backup: PathBuf, reason: StoreError },
     #[error(
-        "Preferences, aliases and usage at {path:?} are unavailable ({reason}). Changes this session are temporary."
+        "Preferences, aliases, snippets and usage at {path:?} are unavailable ({reason}). Changes this session are temporary."
     )]
     Temporary { path: PathBuf, reason: StoreError },
 }
