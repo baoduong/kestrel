@@ -1,0 +1,396 @@
+---
+
+description: "Task list for Kestrel — Keyboard-First macOS Launcher"
+---
+
+# Tasks: Kestrel — Keyboard-First macOS Launcher
+
+**Input**: Design documents from `/specs/001-kestrel-launcher/`
+
+**Prerequisites**: [plan.md](./plan.md), [spec.md](./spec.md), [research.md](./research.md), [data-model.md](./data-model.md), [contracts/](./contracts/)
+
+**Scope note**: Clipboard history was removed from scope on 2026-12-22 at the owner's direction.
+Stories renumbered accordingly; v1 is **US1 through US5**, and US6 (extensions) is post-v1.
+
+**Tests**: Test tasks appear only where the constitution's quality gates require them — the
+performance budgets (Principle II), the no-network check (Principle I), the extension conformance
+harness (Principle VI), and the pure-logic crates where a test is cheaper than a manual check.
+This is not blanket TDD.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependencies)
+- **[Story]**: Which user story this task belongs to (US1..US6)
+- Paths follow the workspace layout in [plan.md](./plan.md)
+
+---
+
+## Phase 1: Setup, Spikes & Shared Infrastructure
+
+**Purpose**: Prove the architecture before building on it, then stand up the workspace.
+
+**⚠️ S-01 gates everything.** A negative result changes the UI layer, and a UI change after five
+stories are built is a rewrite, not a refactor.
+
+- [ ] T001 Create the Cargo workspace root `Cargo.toml` with members `kestrel-app`, `kestrel-ui`, `kestrel-core`, `kestrel-store`, `kestrel-platform`, `kestrel-ext`, `kestrel-bench` per the layout in plan.md
+- [ ] T002 [P] Add `rustfmt.toml` and `clippy.toml` at the repository root, and a `deny-warnings` CI-equivalent script in `scripts/check.sh` running `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
+- [ ] T003 [P] Create `.gitignore` entries for `target/`, `*.app`, and local signing artifacts
+- [ ] T004 **SPIKE S-01**: in `crates/kestrel-bench/src/bin/spike_panel.rs`, build a pre-created borderless non-activating `NSPanel` with `NSVisualEffectView` via objc2, and stamp `mach_absolute_time` at the hotkey callback and at first-responder-accepting-input
+- [ ] T005 **SPIKE S-01**: extend `crates/kestrel-bench/src/bin/spike_panel.rs` to stamp keystroke → `NSTableView reloadData` return, and report p50/p95 over 200 samples
+- [ ] T006 **SPIKE S-01 GATE**: record measured p95 against the 100 ms (SC-001) and 50 ms (SC-002) budgets in `specs/001-kestrel-launcher/research.md` under D-02's open risk R-01; if either fails, STOP and re-open D-02 before any further task
+- [ ] T007 [P] **SPIKE S-03**: in `crates/kestrel-bench/benches/matcher.rs`, benchmark `nucleo-matcher` over a synthetic 500-item corpus with `criterion`, confirming the sub-millisecond estimate in D-10
+- [ ] T008 [P] **SPIKE S-05**: in `crates/kestrel-bench/src/bin/spike_rlimit.rs`, verify `RLIMIT_AS` non-enforcement on macOS and confirm `proc_pid_rusage` / `ri_phys_footprint` is readable for a spawned child, settling D-16 and plan Complexity Tracking C-01
+- [ ] T009 Record S-03 and S-05 outcomes in `specs/001-kestrel-launcher/research.md`; if S-05 shows a hard memory limit IS available, remove C-01 from plan.md and leave Constitution Principle VI unamended
+- [ ] T010 Create `crates/kestrel-app/Info.plist` with `LSUIElement` set so the app runs as a background agent with no Dock icon (FR-001)
+- [ ] T011 Add a bundle-assembly step in `scripts/bundle.sh` producing `target/release/Kestrel.app` from the built binary and Info.plist
+- [ ] T012 Add `scripts/sign.sh` applying a **stable local code-signing identity** to the bundle — Accessibility and Keychain grants are bound to signature plus path (research.md R-06), so an unsigned rebuild silently loses both
+
+**Checkpoint**: `./scripts/check.sh` passes, `./scripts/bundle.sh && ./scripts/sign.sh` produces a signed agent bundle that launches with no window and no Dock icon.
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Infrastructure every story depends on.
+
+**⚠️ CRITICAL**: No user story work begins until this phase completes.
+
+- [ ] T013 Define the `SearchableItem` struct and `ItemId` enum in `crates/kestrel-core/src/corpus.rs` per data-model.md's SearchableItem entity, with variants `App`, `Command`, `Snippet`, `Quicklink`, `File`, `Extension`
+- [ ] T014 [P] Define `MatchResult` and the `MatchTier` ordering (`Exact` > `Alias` > `Prefix` > `WordBoundary` > `Scattered`) in `crates/kestrel-core/src/matcher.rs` per data-model.md's MatchResult entity
+- [ ] T015 [P] Define `Action`, `ItemSource` and `IconRef` in `crates/kestrel-core/src/corpus.rs`
+- [ ] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
+- [ ] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
+- [ ] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
+- [ ] T019 Define the `Platform` traits in `crates/kestrel-platform/src/lib.rs` — one per subsystem (hotkey, apps, clipboard, windows, insertion, spotlight, keychain, permissions) — so integration tests can substitute fakes
+- [ ] T020 [P] Implement TCC permission-state polling in `crates/kestrel-platform/src/permissions.rs`; macOS sends no grant notification, so grants are polled, and each permission maps to the specific features it gates (FR-058)
+- [ ] T021 Implement the `NSApplication` bootstrap with accessory activation policy in `crates/kestrel-app/src/main.rs`, establishing the single AppKit main thread that Carbon hotkeys, `NSWorkspace` notifications and event taps all require
+- [ ] T022 Implement channel-based wiring between the AppKit main thread and Rust workers in `crates/kestrel-app/src/bus.rs`, so no subsystem blocks the interaction path (Principle II)
+- [ ] T023 [P] Configure structured logging to a size-bounded rotating file under `~/Library/Logs/Kestrel/` in `crates/kestrel-app/src/logging.rs`, readable with standard macOS tools (FR-065); secrets must never reach a log line (data-model.md `ExtensionPreference.value` secret rule), nor may snippet bodies or clipboard contents
+- [ ] T023a [P] Implement log rotation and total-size bounding in `crates/kestrel-app/src/logging.rs` so the log cannot grow without limit on a machine left running for months (FR-065)
+
+**Checkpoint**: the agent launches, opens its database, reports permission state, and logs — with no UI yet.
+
+---
+
+## Phase 3: User Story 1 — Summon and Launch (Priority: P1) 🎯 MVP
+
+**Goal**: Global hotkey summons a focused panel; typing produces ranked results; Return launches.
+
+**Independent test**: From another application, press the hotkey, type three characters of an installed app's name, press Return, and that app comes to the foreground — with **zero permissions granted**.
+
+### UI
+
+- [ ] T024 [US1] Implement the borderless non-activating `NSPanel` in `crates/kestrel-ui/src/panel.rs`, created once at launch and kept hidden; set `NSWindowCollectionBehavior::CanJoinAllSpaces | FullScreenAuxiliary` so it appears over full-screen spaces (FR-002)
+- [ ] T025 [US1] Subclass the panel via `define_class!` to override `canBecomeKeyWindow` in `crates/kestrel-ui/src/panel.rs`, required for a borderless panel to take focus
+- [ ] T026 [P] [US1] Implement the `NSVisualEffectView` background with system-appearance following in `crates/kestrel-ui/src/effect.rs`
+- [ ] T027 [US1] Implement the query `NSTextField` and its delegate in `crates/kestrel-ui/src/query_field.rs`, emitting committed text only — in-progress input-method composition must not trigger a search (spec edge case)
+- [ ] T028 [US1] Implement the result `NSTableView` and data source in `crates/kestrel-ui/src/result_list.rs` with arrow-key navigation and Return activation (FR-006, FR-007)
+- [ ] T029 [US1] Implement matched-character highlighting in `crates/kestrel-ui/src/result_list.rs` using the indices from `MatchResult.indices`
+- [ ] T030 [US1] Implement show/hide in `crates/kestrel-ui/src/panel.rs`: `orderFrontRegardless` + `makeKeyWindow` on summon; dismiss on Escape, on focus loss, and after an action; restore focus to the previously frontmost application (FR-004)
+- [ ] T031 [US1] Implement the empty state in `crates/kestrel-ui/src/result_list.rs` offering fallback actions rather than a blank list (FR-008)
+
+### Platform
+
+- [ ] T032 [P] [US1] Implement global hotkey registration in `crates/kestrel-platform/src/hotkey.rs` using `global-hotkey` over Carbon `RegisterEventHotKey` per research.md D-03 — **no permission required**, and it consumes the combination
+- [ ] T033 [US1] Enforce the ⌘-or-⌃ requirement and conflict detection in `crates/kestrel-platform/src/hotkey.rs`, citing data-model.md `HotkeyBinding.modifiers`; a registration that loses to the system or another app surfaces the specific failed binding rather than failing silently
+- [ ] T034 [US1] Implement toggle-on-repeat-press in `crates/kestrel-platform/src/hotkey.rs` — pressing the hotkey while the panel is open closes it (spec edge case)
+- [ ] T035 [P] [US1] Implement application-bundle discovery in `crates/kestrel-platform/src/apps.rs` scanning `/Applications`, `/Applications/Utilities`, `/System/Applications`(+`/Utilities`), `/System/Library/CoreServices`, `~/Applications` and `/System/Cryptexes/App/…` per research.md D-09
+- [ ] T036 [US1] Read bundle names from `Info.plist` via `NSBundle` with localized names from `NSFileManager.displayNameAtPath` in `crates/kestrel-platform/src/apps.rs`
+- [ ] T037 [US1] Implement FSEvents watching via `notify` in `crates/kestrel-platform/src/apps.rs`, debounced because installers write bundles incrementally, so installs/moves/deletes are reflected without a restart (FR-012)
+- [ ] T038 [P] [US1] Implement icon loading and disk caching via `NSWorkspace.iconForFile` in `crates/kestrel-platform/src/apps.rs`
+- [ ] T039 [P] [US1] Implement application launching via `NSWorkspace.openApplicationAtURL` in `crates/kestrel-platform/src/apps.rs`
+
+### Core logic
+
+- [ ] T040 [US1] Implement the `nucleo-matcher` wrapper in `crates/kestrel-core/src/matcher.rs` running synchronously over the whole corpus per keystroke, using the matcher directly rather than the threaded `nucleo` wrapper (research.md D-10)
+- [ ] T041 [US1] Implement tier classification in `crates/kestrel-core/src/matcher.rs` assigning `MatchTier` before any score comparison, so a heavily-used weak match can never displace an exact match
+- [ ] T042 [US1] Implement the frecency score in `crates/kestrel-core/src/ranking.rs` using lazy exponential decay with a 7-day half-life per research.md D-11, citing data-model.md `UsageRecord.score` and `UsageRecord.last_used_at`
+- [ ] T043 [US1] Implement the per-query override lookup in `crates/kestrel-core/src/ranking.rs`, citing data-model.md `UsageRecord.query` — the `''` row is global frecency and a non-empty row pins the learned result for that exact query
+- [ ] T044 [US1] Implement final ordering in `crates/kestrel-core/src/ranking.rs`: tier, then final score descending, then title ascending as a stable tie-break
+- [ ] T045 [US1] Guarantee the displayed list always corresponds to the final query in `crates/kestrel-app/src/bus.rs` — a fast typist must never see results for a stale prefix (spec edge case)
+
+### Storage
+
+- [ ] T046 [P] [US1] Implement the `usage` table in `crates/kestrel-store/src/usage.rs` citing data-model.md `UsageRecord.item_id`, `UsageRecord.query`, `UsageRecord.score` and `UsageRecord.last_used_at`, with primary key `(item_id, query)` and an index on `query`
+- [ ] T047 [US1] Implement the two-record write on selection in `crates/kestrel-store/src/usage.rs` — one global row and one per-query row — plus pruning of rows below the score floor inside the same transaction, so the table is bounded without a scheduled job
+- [ ] T048 [P] [US1] Implement the `aliases` table in `crates/kestrel-store/src/aliases.rs` citing data-model.md `Alias.alias` (case-folded, non-empty, no surrounding whitespace, unique) and `Alias.item_id`
+- [ ] T049 [US1] Wire an alias hit to force `MatchTier::Alias` in `crates/kestrel-core/src/ranking.rs` (FR-011)
+
+### Preferences and integration
+
+- [ ] T050 [P] [US1] Implement folder and application exclusion filtering in `crates/kestrel-core/src/corpus.rs` (FR-014)
+- [ ] T051 [P] [US1] Implement the clear-query-on-summon preference in `crates/kestrel-ui/src/panel.rs`, defaulting to clear (FR-005)
+- [ ] T052 [US1] Wire hotkey → panel → query → matcher → ranker → table in `crates/kestrel-app/src/main.rs`
+- [ ] T053 [US1] Add a latency assertion test in `crates/kestrel-bench/benches/interaction.rs` failing the build if SC-001 or SC-002 regress, making Principle II's "a regression is a defect" enforceable rather than aspirational
+
+**Checkpoint**: US1 is independently usable. This is the MVP — it replaces the owner's launcher for the single most frequent daily action, with no permissions granted.
+
+---
+
+## Phase 4: User Story 2 — Inline Calculation (Priority: P2)
+
+**Goal**: Typing an expression shows the answer live; Return copies it.
+
+**Independent test**: Summon, type an arithmetic expression, see the result as the top result before pressing anything, press Return, and find the result on the clipboard.
+
+- [ ] T054 [P] [US2] Implement the expression tokenizer and parser in `crates/kestrel-core/src/calc.rs` supporting the four operations, parentheses, exponentiation and percentages (FR-016)
+- [ ] T055 [US2] Implement evaluation with locale-aware decimal separator handling in `crates/kestrel-core/src/calc.rs` — a comma decimal separator must not be ambiguous against argument separators (spec edge case)
+- [ ] T056 [P] [US2] Implement unit conversion for length, mass, temperature, data size and duration in `crates/kestrel-core/src/units.rs` (FR-017)
+- [ ] T057 [US2] Implement readable formatting for very large, very small and non-finite results in `crates/kestrel-core/src/calc.rs` (FR-019, spec edge case)
+- [ ] T058 [US2] Implement silent fallback to search results on an incomplete or invalid expression in `crates/kestrel-core/src/calc.rs` — never an incorrect result, never an error dialog interrupting typing (FR-019)
+- [ ] T059 [P] [US2] Implement current-clipboard write in `crates/kestrel-platform/src/clipboard.rs` — the current item only, no polling and no history (FR-018)
+- [ ] T060 [US2] Wire the calculation result as the top result with Return copying the plain value in `crates/kestrel-app/src/main.rs`
+- [ ] T061 [P] [US2] Add unit tests for `crates/kestrel-core/src/calc.rs` and `units.rs` in `crates/kestrel-core/tests/calc.rs` covering precedence, malformed input, locale separators and extreme values — pure logic with no platform dependency, so a test is cheaper than a manual check
+
+**Checkpoint**: US1 and US2 both work independently. Still zero permissions required.
+
+---
+
+## Phase 5: User Story 3 — Snippets and Text Expansion (Priority: P3)
+
+**Goal**: Store reusable text; insert it from the launcher, or expand it in place by keyword.
+
+**Independent test**: Create a snippet with a keyword, type that keyword in an editor and see it replaced; separately find the same snippet by name in the launcher and see it inserted.
+
+**Note**: This is now the first story needing durable storage, so it carries the snippet schema. The story is split deliberately — launcher insertion is reliable, keyword expansion is not (research.md D-06).
+
+### Storage and model
+
+- [ ] T062 [US3] Implement the `snippets` table in `crates/kestrel-store/src/snippets.rs` citing data-model.md `Snippet.id`, `Snippet.name` (non-empty), `Snippet.body`, `Snippet.keyword` (unique where non-NULL) and `Snippet.group_label`
+- [ ] T063 [US3] Implement keyword validation in `crates/kestrel-store/src/snippets.rs` citing data-model.md `Snippet.keyword` — this task narrows the canonical rule only by rejecting at save time with the conflict named *before* the unique index fires, so the message is useful (FR-031)
+- [ ] T064 [P] [US3] Implement CRUD plus duplicate for snippets in `crates/kestrel-store/src/snippets.rs` (FR-027)
+- [ ] T065 [US3] Add the crash-durability test in `crates/kestrel-store/tests/durability.rs` — kill mid-write, restart, assert at most the in-flight record lost (SC-018)
+- [ ] T066 [US3] Implement corrupted-store recovery in `crates/kestrel-store/src/db.rs` — start on an empty recoverable state reporting what was lost, never refuse to launch (spec edge case)
+
+### Placeholders and insertion
+
+- [ ] T067 [P] [US3] Implement placeholder resolution for `{date}`, `{time}`, `{clipboard}` and `{cursor}` in `crates/kestrel-core/src/snippets.rs` (FR-030)
+- [ ] T068 [US3] Treat an unrecognized placeholder as literal text in `crates/kestrel-core/src/snippets.rs` — a snippet containing `{foo}` probably means `{foo}`
+- [ ] T069 [P] [US3] Implement current-clipboard read in `crates/kestrel-platform/src/clipboard.rs` for the `{clipboard}` placeholder — the current item only, no history
+- [ ] T070 [US3] Implement text insertion via `CGEventKeyboardSetUnicodeString` chunked to ≤20 UTF-16 units in `crates/kestrel-platform/src/insertion.rs` per research.md D-06; requires Accessibility
+- [ ] T071 [US3] Implement the long-body fallback in `crates/kestrel-platform/src/insertion.rs` — save pasteboard, write, ⌘V, restore after 100-300 ms, marking the temporary item `org.nspasteboard.TransientType` so other clipboard managers the owner runs do not record it
+- [ ] T072 [US3] Implement final caret placement from the `{cursor}` marker in `crates/kestrel-platform/src/insertion.rs`
+- [ ] T073 [US3] Surface snippets as `SearchableItem`s and wire launcher insertion in `crates/kestrel-app/src/main.rs` (FR-028)
+
+### Keyword expansion — the unreliable half, built last
+
+- [ ] T074 [US3] Implement the listen-only `CGEventTap` in `crates/kestrel-platform/src/insertion.rs` requiring Input Monitoring, deriving characters with `CGEventKeyboardGetUnicodeString` so keyboard layout is respected
+- [ ] T075 [US3] Implement the rolling typed-character buffer in `crates/kestrel-platform/src/insertion.rs`, reset on mouse click, arrow keys, focus change, application change and ⌘-shortcuts
+- [ ] T076 [US3] Implement backspace-and-replace on keyword match in `crates/kestrel-platform/src/insertion.rs` (FR-029)
+- [ ] T077 [US3] Detect Secure Event Input with `IsSecureEventInputEnabled()` in `crates/kestrel-platform/src/insertion.rs` and degrade **visibly** — a password field must never expand, and the failure must not be silent
+- [ ] T078 [US3] Handle `kCGEventTapDisabledByTimeout` by re-enabling the tap in `crates/kestrel-platform/src/insertion.rs`; the system disables slow taps
+- [ ] T079 [US3] Implement the global expansion disable and per-application exclusion list in `crates/kestrel-store/src/preferences.rs` (FR-032), **shipping the list pre-populated** with applications that implement their own text input, so a user who never opens preferences is never exposed to mis-typed text by default
+- [ ] T080 [US3] Implement detection of whether the focused field uses the system's standard text input in `crates/kestrel-platform/src/insertion.rs`, and skip expansion when it does not (FR-029); this is what makes the narrowed guarantee enforceable rather than advisory
+- [ ] T080a [US3] **SPIKE S-04 (reduced)**: run expansion against a system-standard text field, a terminal, a password field and a **Vietnamese Telex input session**; record results in `specs/001-kestrel-launcher/research.md` under R-04. Applications outside the FR-029 guarantee are no longer in scope for this spike
+
+**Checkpoint**: US1-US3 independently usable. Accessibility and Input Monitoring now matter, but denying them must leave US1 and US2 fully working.
+
+---
+
+## Phase 6: User Story 4 — Window Management (Priority: P4)
+
+**Goal**: Reposition and resize the frontmost window by keyboard.
+
+**Independent test**: With a window focused, invoke "left half" and confirm it occupies exactly the left half of the display's usable area, excluding menu bar and Dock.
+
+- [ ] T081 [US4] Implement `AXUIElement` access in `crates/kestrel-platform/src/windows.rs` — frontmost PID from `NSWorkspace.frontmostApplication`, then `AXUIElementCreateApplication` and `kAXFocusedWindowAttribute` per research.md D-04
+- [ ] T082 [US4] Implement the single AX↔Cocoa coordinate conversion function in `crates/kestrel-platform/src/windows.rs`; AX is top-left-origin global and Cocoa is bottom-left, and scattering this conversion guarantees sign bugs
+- [ ] T083 [US4] Implement position and size read/write via `AXValueCreate` in `crates/kestrel-platform/src/windows.rs`
+- [ ] T084 [US4] Implement settability detection with `AXUIElementIsAttributeSettable` **and read-back after write** in `crates/kestrel-platform/src/windows.rs` — many applications clamp to a minimum or snap to a grid, and FR-038 requires reporting that rather than claiming success
+- [ ] T085 [P] [US4] Implement layout geometry for halves, quarters, thirds, two-thirds, maximize, center and reasonable-size in `crates/kestrel-core/src/layouts.rs`, computed against the display's visible frame excluding menu bar and Dock (FR-033, FR-034)
+- [ ] T086 [US4] Implement next-display movement in `crates/kestrel-platform/src/windows.rs` applying **position → size → position** again, because a resize can push the window off the destination display (FR-035)
+- [ ] T087 [US4] Implement pre-layout frame capture and restore in `crates/kestrel-core/src/layouts.rs` citing data-model.md's WindowLayout transient state — the frame is captured before the **first** layout command, not before each one, so restore is not a one-step undo (FR-036)
+- [ ] T088 [US4] Implement per-layout hotkey binding in `crates/kestrel-platform/src/hotkey.rs` citing data-model.md `HotkeyBinding.action` for the `layout:<name>` form (FR-037)
+- [ ] T089 [US4] Implement the Accessibility permission prompt and polled grant detection in `crates/kestrel-platform/src/permissions.rs` using `AXIsProcessTrustedWithOptions`; macOS sends no notification when trust is granted
+- [ ] T090 [US4] Handle `kAXErrorCannotComplete` and full-screen windows in `crates/kestrel-platform/src/windows.rs`, reporting non-intrusively and modifying **no other window** as a side effect (FR-038)
+- [ ] T091 [US4] Handle display connect/disconnect/rearrange in `crates/kestrel-platform/src/windows.rs` by using the current configuration on the next command (spec edge case)
+- [ ] T092 [US4] Add the layout-accuracy harness in `crates/kestrel-bench/src/bin/layout_accuracy.rs` asserting within-1-point placement across the owner's 20 most-used applications (SC-011)
+
+**Checkpoint**: US1-US4 independently usable.
+
+---
+
+## Phase 7: User Story 5 — System Commands and Quicklinks (Priority: P5)
+
+**Goal**: Run common system actions and parameterized destinations by name. Completes v1.
+
+**Independent test**: Toggle appearance mode from the launcher and see the system change; create a Quicklink with a placeholder, invoke it with an argument, and see the correct destination open.
+
+- [ ] T093 [P] [US5] Implement system commands in `crates/kestrel-platform/src/system.rs` — sleep, lock screen, empty trash, toggle appearance, toggle hidden files, eject volumes, restart, shut down, quit all applications (FR-039)
+- [ ] T094 [US5] Implement the confirmation gate for destructive commands in `crates/kestrel-ui/src/confirm.rs` — empty trash, restart, shut down and quit-all require explicit confirmation (FR-040)
+- [ ] T095 [US5] Report missing permissions by name for commands that need them in `crates/kestrel-platform/src/system.rs`, never failing silently (FR-058)
+- [ ] T096 [P] [US5] Implement the `quicklinks` table in `crates/kestrel-store/src/quicklinks.rs` citing data-model.md `Quicklink.id`, `Quicklink.name` (non-empty), `Quicklink.destination` (absolute path or URL with scheme, at most one `{query}`) and `Quicklink.opens_with`
+- [ ] T097 [US5] Implement destination-type-driven argument substitution in `crates/kestrel-core/src/quicklinks.rs` — percent-encode for web destinations, insert literally for file paths, decided from the parsed destination type and never guessed (FR-042)
+- [ ] T098 [US5] Implement the argument-entry state for placeholder Quicklinks and immediate run for those without in `crates/kestrel-ui/src/panel.rs` (FR-044)
+- [ ] T099 [P] [US5] Surface system commands and Quicklinks as `SearchableItem`s in `crates/kestrel-core/src/corpus.rs`
+- [ ] ~~T100~~ **Removed 2026-12-22** with FR-057. Export and import of snippets and Quicklinks is out of scope; the owner reconfigures from scratch on a new machine. `crates/kestrel-store/src/portability.rs` is not created.
+
+**Checkpoint**: **v1 scope complete.** US1-US5 all independently usable. Begin the 14-day trial (SC-013).
+
+---
+
+## Phase 8: User Story 6 — Extensions (Priority: P6, post-v1)
+
+**Goal**: Third-party commands in any language, isolated so they cannot take down the launcher.
+
+**Independent test**: Install a sample extension from a folder, run its command, see results; then install one that deliberately hangs and confirm the launcher stays responsive.
+
+### Manifest
+
+- [ ] T101 [P] [US6] Implement manifest serde types with `#[serde(deny_unknown_fields)]` in `crates/kestrel-ext/src/manifest.rs` per contracts/extension-manifest.md
+- [ ] T102 [US6] Implement `validate()` in `crates/kestrel-ext/src/manifest.rs` covering all 11 checks in contracts/extension-manifest.md §4, reporting **the specific offending field** rather than "invalid manifest" (FR-050)
+- [ ] T103 [US6] Reject path traversal outside the extension root for `executable` and `icon` in `crates/kestrel-ext/src/manifest.rs`
+- [ ] T104 [P] [US6] Generate the JSON Schema with `schemars` in `crates/kestrel-ext/src/schema.rs` and emit it to `contracts/kestrel-extension.schema.json`
+
+### Protocol
+
+- [ ] T105 [US6] Implement NDJSON framing with `LinesCodec::new_with_max_length(4 MiB)` in `crates/kestrel-ext/src/protocol.rs` per contracts/extension-protocol.md §2
+- [ ] T106 [US6] Implement JSON-RPC 2.0 envelope types in `crates/kestrel-ext/src/protocol.rs` — request, response, error, notification
+- [ ] T107 [US6] Log-and-skip unparseable stdout lines in `crates/kestrel-ext/src/protocol.rs` rather than killing the extension; this is the forgiving choice for authors, per contracts/extension-protocol.md §1
+- [ ] T108 [US6] Implement the `initialize` handshake with `protocol_version` negotiation in `crates/kestrel-ext/src/protocol.rs`, refusing unsupported versions by naming the supported range (FR-052b)
+- [ ] T109 [P] [US6] Implement `command.run`, `action.run`, `items.partial`, `$/cancel` and `shutdown` in `crates/kestrel-ext/src/protocol.rs`
+- [ ] T110 [US6] Enforce the 200-item result cap and per-response unique IDs in `crates/kestrel-ext/src/protocol.rs`
+
+### Supervision
+
+- [ ] T111 [US6] Implement child spawn into its own process group via `process_group(0)` in `crates/kestrel-ext/src/supervisor.rs` per research.md D-15
+- [ ] T112 [US6] Drain stdout **and** stderr concurrently from the moment of spawn in `crates/kestrel-ext/src/supervisor.rs`; draining one pipe only deadlocks the child at ~64 KiB
+- [ ] T113 [US6] Implement the bounded 64 KiB stderr ring buffer in `crates/kestrel-ext/src/supervisor.rs` so a log flood cannot exhaust host memory
+- [ ] T114 [US6] Implement per-request `tokio::time::timeout` and SIGTERM → 500 ms → SIGKILL escalation to the **process group** in `crates/kestrel-ext/src/supervisor.rs`
+- [ ] T115 [US6] Always await `child.wait()` and set `kill_on_drop(true)` in `crates/kestrel-ext/src/supervisor.rs` to prevent zombies
+- [ ] T116 [US6] Implement the five-way exit classification in `crates/kestrel-ext/src/supervisor.rs` — clean, error, crash, hung, protocol death — each reported distinctly per contracts/extension-protocol.md §7
+- [ ] T117 [US6] Implement per-extension and global concurrency semaphores in `crates/kestrel-ext/src/supervisor.rs`, keeping the UI thread off any extension await (Principle II)
+
+### Limits
+
+- [ ] T118 [US6] Set `RLIMIT_CPU`, `RLIMIT_NOFILE` and `RLIMIT_CORE` in `pre_exec` in `crates/kestrel-ext/src/limits.rs`, calling only async-signal-safe functions there — no allocation and no locks, because the child forked from a multithreaded runtime
+- [ ] T119 [US6] Implement the `ri_phys_footprint` memory watchdog sampling every 250-500 ms in `crates/kestrel-ext/src/limits.rs`; this is **detection and termination, not a hard limit** (plan Complexity Tracking C-01)
+
+### Install and preferences
+
+- [ ] T120 [P] [US6] Implement the `extensions` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `Extension.id` (reverse-DNS, unique), `Extension.schema_version`, `Extension.enabled` and `Extension.last_error`
+- [ ] T121 [US6] Implement the `extension_preferences` table in `crates/kestrel-store/src/extensions.rs` citing data-model.md `ExtensionPreference.value` — the column stays NULL for secret preferences, making the correct behaviour structural rather than a convention
+- [ ] T122 [US6] Implement Keychain storage via `security-framework` under `com.kestrel.ext.<id>` in `crates/kestrel-platform/src/keychain.rs` (FR-049)
+- [ ] T123 [US6] Implement install with explicit user confirmation in `crates/kestrel-ui/src/extension_install.rs`, showing identity, commands, preferences **and the standing fact that an extension runs with full user privileges** — this confirmation is the only security boundary (research.md D-17)
+- [ ] T124 [US6] Implement update semantics in `crates/kestrel-store/src/extensions.rs` — preferences survive by `id`, removed preferences have their values and Keychain items deleted, and a type-changed preference is reset rather than reinterpreted
+- [ ] T125 [US6] Implement complete uninstall in `crates/kestrel-store/src/extensions.rs` removing the row, preferences, Keychain items and `data_dir` (FR-051)
+- [ ] T126 [US6] Implement required-preference prompting on first run in `crates/kestrel-ui/src/extension_install.rs` (FR-048)
+- [ ] T127 [US6] Surface extension commands as `SearchableItem`s with extension attribution in `crates/kestrel-core/src/corpus.rs`; identically-named commands from different extensions stay distinct via `ItemId::Extension` (FR-045, spec edge case)
+
+### Reference extensions and conformance
+
+- [ ] T128 [P] [US6] Write the bash reference extension in `examples/extensions/hello-bash/`
+- [ ] T129 [P] [US6] Write the Python reference extension in `examples/extensions/hello-python/`
+- [ ] T130 [P] [US6] Write the Rust reference extension in `examples/extensions/hello-rust/`
+- [ ] T131 [US6] Write the conformance harness in `tests/conformance/extension.rs` exercising crash, hang, memory flood, stdout garbage, oversized frame, forked grandchild and abrupt stdin close; every case must leave the launcher responsive (FR-046, FR-047)
+- [ ] T132 [US6] Add tests in `tests/conformance/limitations.rs` asserting the **documented limitations behave as documented** — a `setsid()` child survives the group kill, and a memory flood is killed within roughly one sampling interval rather than prevented; a suite that skipped these would let the project believe it has guarantees it does not have
+
+**Checkpoint**: US6 complete. All six stories independently usable.
+
+---
+
+## Phase 9: Polish & Cross-Cutting Concerns
+
+- [ ] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
+- [ ] T134 [P] Implement start-at-login in `crates/kestrel-platform/src/login_item.rs` (FR-059)
+- [ ] T135 [P] Implement file search via the `MDQuery` C API in `crates/kestrel-platform/src/spotlight.rs` as a distinct explicitly-invoked mode, so file results never crowd out applications and commands in the default query (FR-013)
+- [ ] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
+- [ ] T137 Design the Spotlight-disabled empty state in `crates/kestrel-ui/src/result_list.rs`; the index can be disabled per volume, so this must be designed rather than assumed away (research.md D-07)
+- [ ] T138 Implement single-instance enforcement in `crates/kestrel-app/src/main.rs` — a second launch surfaces the first and exits rather than competing for the hotkey and the database (spec edge case)
+- [ ] T139 Verify the hotkey survives sleep/wake cycles in `crates/kestrel-app/src/main.rs` (spec edge case)
+- [ ] T140 [P] Implement user-consented update checking in `crates/kestrel-app/src/update.rs` with no auto-update path that bypasses consent (FR-060)
+- [ ] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
+- [ ] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
+- [ ] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
+- [ ] T144 Verify zero-permission usefulness on a clean account per quickstart.md Scenario 7d — summon, search, launch and calculate must all work, and every other feature must be clearly marked unavailable with a route to enable it (Principle V)
+- [ ] T145 Run `./scripts/check.sh` clean in a single run with no suppressed warnings and no `#[ignore]` added to go green (Principle II quality gates)
+- [ ] T146 Run the full [quickstart.md](./quickstart.md) scenario suite and record results
+- [ ] T147 Begin the 14-day trial per quickstart.md "The 14-day trial" (SC-013), logging every fallback to the previous launcher in specs/001-kestrel-launcher/trial-log.md — a fallback is the most valuable bug report this project can produce
+
+---
+
+## Dependencies & Execution Order
+
+### Phase dependencies
+
+```text
+Phase 1 (Setup + Spikes)  ──> Phase 2 (Foundational)  ──> Phase 3 (US1) ──┐
+                                                                           ├──> Phase 9 (Polish)
+Phase 3 (US1) ──> Phase 4 (US2) ──> Phase 5 (US3) ──> Phase 6 (US4) ──> Phase 7 (US5) ──> Phase 8 (US6)
+```
+
+**T006 is a hard gate.** If S-01 fails its budget, every task after it is suspect because the UI
+layer changes.
+
+### Story dependencies
+
+| Story | Depends on | Why |
+| --- | --- | --- |
+| US1 | Phase 2 | Needs the corpus model, store and platform traits |
+| US2 | US1 | Needs the panel and result list; adds no new dependency or permission |
+| US3 | US1, T016-T018 | Needs the panel and the SQLite foundation |
+| US4 | US1 | Needs command dispatch; otherwise independent of US2/US3 |
+| US5 | US1 | Needs command dispatch; otherwise independent |
+| US6 | US1, Phase 2 | Needs the corpus and store; post-v1 |
+
+US2, US4 and US5 are mutually independent once US1 lands — they can be built in any order or in
+parallel by separate sessions.
+
+### Parallel opportunities
+
+**Phase 1**: T002, T003 together; T007 and T008 together once T001 lands.
+**Phase 2**: T014, T015 together; T018, T020, T023 together.
+**Phase 3**: T026, T032, T035, T038, T039 all touch different files; T046, T048, T050, T051 likewise.
+**Phase 4**: T054, T056, T059, T061 together.
+**Phase 5**: T064, T067, T069 together.
+**Phase 6**: T085 is independent of the AX work in T081-T084.
+**Phase 7**: T093, T096, T099, T100 together.
+**Phase 8**: T101, T104, T109, T120 together; the three reference extensions T128-T130 together.
+**Phase 9**: T133, T134, T135, T140 together.
+
+---
+
+## Implementation Strategy
+
+### MVP
+
+**Phase 1 + Phase 2 + Phase 3 (US1).** T001-T053. That is a working launcher: hotkey, panel, fuzzy
+search over installed applications, learned ranking, Return to launch — usable with **zero
+permissions granted**, which is what makes it genuinely shippable rather than a demo.
+
+Stop there and use it for a few days before building more. If US1 does not feel right, nothing
+built on top of it will.
+
+### Incremental delivery
+
+Each story checkpoint is a usable product. In priority order: US1 (launch) → US2 (calculate) →
+US3 (snippets) → US4 (windows) → US5 (system commands). Each adds capability without destabilizing
+what came before, and each can be abandoned mid-list without wasting the ones before it.
+
+### What to resist
+
+Principle VII exists because the likeliest failure of this project is building a platform for an
+audience of one. Three specific temptations, each already decided against in the design:
+
+- Do not build an extension store. Local-folder install is the v1 answer (US6 is post-v1 anyway).
+- Do not add FTS5. Its only candidate consumer was clipboard history, which is out of scope.
+- Do not add a feature because a comparable tool has it. **Clipboard history was cut for exactly
+  this reason** — the owner does not use it — and that cut removed an entire story, a spike, the
+  highest-severity risk in the project, a database table, a blob store and a garbage collector.
+
+### Task count
+
+| Phase | Tasks | Story |
+| --- | --- | --- |
+| 1 — Setup & spikes | T001-T012 (12) | — |
+| 2 — Foundational | T013-T023 (11) | — |
+| 3 — Summon and launch | T024-T053 (30) | **US1** |
+| 4 — Calculation | T054-T061 (8) | **US2** |
+| 5 — Snippets | T062-T080 (19) | **US3** |
+| 6 — Window management | T081-T092 (12) | **US4** |
+| 7 — System commands and Quicklinks | T093-T100 (8) | **US5** |
+| 8 — Extensions | T101-T132 (32) | **US6** |
+| 9 — Polish | T133-T147 (15) | — |
+| **Total** | **147** | |
+
+v1 scope (Phases 1-7 plus Phase 9) is **115 tasks**. Extensions add 32 more, post-v1.

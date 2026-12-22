@@ -18,7 +18,18 @@ Capabilities that any reference product gates behind a paid tier are **explicitl
 
 ### Why This Is Worth Building
 
-The user's stated goal is a faster, lighter launcher whose capabilities are not rented. The product bet is that the common daily actions — launch an app, find a file, do a quick calculation, paste something copied earlier, expand a snippet, snap a window, open a frequently used link — can all be delivered in a tool that starts instantly, stays small in memory, and works with no network connection and no sign-in.
+The user's stated goal is a faster, lighter launcher whose capabilities are not rented. The product bet is that the common daily actions — launch an app, find a file, do a quick calculation, expand a snippet, snap a window, open a frequently used link — can all be delivered in a tool that starts instantly, stays small in memory, and works with no network connection and no sign-in.
+
+---
+
+## Clarifications
+
+### Session 2026-12-22
+
+- Q: Khi một tính năng im lặng hỏng — snippet không expand trong một ứng dụng, hay một extension trả về lỗi — bạn muốn tìm nguyên nhân ở đâu? → A: Chỉ log file cục bộ, đọc bằng Console.app. Không xây màn hình xem log trong app.
+- Q: Tính năng gõ chữ tắt tự bung cần chạy ở đâu? → A: Chỉ bảo đảm trong các ứng dụng dùng ô nhập liệu chuẩn của hệ điều hành. Những ứng dụng tự dựng ô nhập liệu riêng được tắt sẵn trong danh sách loại trừ mặc định.
+- Q: Chữ hiển thị trong giao diện dùng ngôn ngữ gì? → A: Chỉ tiếng Anh, viết thẳng trong code, không dựng cơ chế đa ngôn ngữ. Riêng định dạng số và ngày vẫn theo locale của hệ thống.
+- Q: Đổi sang Mac mới, những thứ nào phải mang theo được? → A: Không cần mang gì cả. Đổi máy thì đặt lại từ đầu. Bỏ hẳn tính năng xuất/nhập dữ liệu.
 
 ---
 
@@ -61,32 +72,11 @@ A user needs a quick answer mid-task. They summon the launcher, type an arithmet
 
 ---
 
-### User Story 3 - Clipboard History (Priority: P3)
-
-Everything the user copies is recorded locally. From a dedicated hotkey or a launcher command, the user browses or searches their recent clipboard entries, previews the selected one, and presses Return to paste it into the application they were working in.
-
-**Why this priority**: Clipboard history is consistently the single most-used utility in this product category after launching, and it is the first story that requires durable local storage — so it establishes the persistence and privacy model the later stories reuse.
-
-**Independent Test**: Copy several distinct pieces of text and an image, open the clipboard history view, confirm all entries are listed newest-first, search for one by content, and paste it into a text editor.
-
-**Acceptance Scenarios**:
-
-1. **Given** the app is running, **When** the user copies text in any application, **Then** a new entry is recorded with its content, source application, and timestamp.
-2. **Given** clipboard entries exist, **When** the user opens the clipboard history view, **Then** entries are listed newest-first with a readable preview of each.
-3. **Given** the clipboard history view is open, **When** the user types a search term, **Then** the list filters to entries whose text content matches.
-4. **Given** an entry is selected, **When** the user presses Return, **Then** that content is placed on the clipboard and pasted into the application that had focus before the launcher was summoned.
-5. **Given** the same content is copied twice, **When** the second copy is recorded, **Then** the existing entry is moved to the top rather than duplicated.
-6. **Given** the user copies content from an application marked as password-sensitive or content flagged as transient/concealed by the system, **When** that copy occurs, **Then** it is **not** recorded in history.
-7. **Given** a stored history, **When** the user invokes the clear-history action and confirms, **Then** all recorded entries are permanently removed from local storage.
-8. **Given** the configured retention limit is reached, **When** a new entry is recorded, **Then** the oldest entries beyond the limit are discarded automatically.
-
----
-
-### User Story 4 - Snippets and Text Expansion (Priority: P4)
+### User Story 3 - Snippets and Text Expansion (Priority: P3)
 
 The user stores frequently typed blocks of text — an email address, a mailing address, a code template, a standard reply — each with a name and an optional short keyword. They insert a snippet either by finding it in the launcher or by typing its keyword anywhere, which expands in place.
 
-**Why this priority**: High daily time savings and it reuses the storage and paste mechanisms already built for clipboard history, making it cheap once Story 3 exists.
+**Why this priority**: High daily time savings, and it is the first story requiring durable local storage, so it establishes the persistence model the later stories reuse. It is also the first story needing text insertion into another application, which Story 5's restore path and the extension effects both build on.
 
 **Independent Test**: Create a snippet with a keyword, type that keyword in a text editor, and confirm it is replaced by the snippet body. Separately, find the same snippet by name in the launcher and confirm it pastes.
 
@@ -101,7 +91,7 @@ The user stores frequently typed blocks of text — an email address, a mailing 
 
 ---
 
-### User Story 5 - Window Management (Priority: P5)
+### User Story 4 - Window Management (Priority: P4)
 
 Without reaching for the mouse, the user repositions and resizes the frontmost window to a halves, quarters, thirds, maximize, center, or next-display layout, either from a launcher command or from a dedicated hotkey assigned to that layout.
 
@@ -119,7 +109,7 @@ Without reaching for the mouse, the user repositions and resizes the frontmost w
 
 ---
 
-### User Story 6 - System Commands and Quicklinks (Priority: P6)
+### User Story 5 - System Commands and Quicklinks (Priority: P5)
 
 The user runs common system actions (sleep, lock screen, empty trash, toggle dark mode, show/hide hidden files, eject volumes, restart, quit all applications) by name from the launcher. They also define Quicklinks — named, parameterized URLs or file paths — so that typing a short name plus an argument opens a specific destination.
 
@@ -137,7 +127,7 @@ The user runs common system actions (sleep, lock screen, empty trash, toggle dar
 
 ---
 
-### User Story 7 - Extensions (Priority: P7)
+### User Story 6 - Extensions (Priority: P6)
 
 A developer adds new commands to the launcher by writing an extension: a package containing a manifest that declares its commands and a program that produces the results. The user installs an extension from a local folder, its commands appear in search alongside built-ins, and a misbehaving extension cannot hang or crash the launcher.
 
@@ -174,8 +164,8 @@ A developer adds new commands to the launcher by writing an extension: a package
 
 **Data and storage**
 - The local data store is corrupted, truncated, or written by a newer app version → the app starts with an empty, recoverable state and reports what was lost rather than refusing to start.
-- The disk is full when recording clipboard history → recording is paused, the user is notified once, and the app does not crash or block.
-- A clipboard entry is extremely large (large image or multi-megabyte text) → it is either truncated to a documented limit or skipped, and this is visible in the entry's preview.
+- The disk is full when saving a snippet or Quicklink → the write fails cleanly with a notification, the existing store is left intact, and the app does not crash or block.
+- A snippet body is extremely large → it is accepted but the launcher preview is truncated, and insertion still inserts the full body.
 - Two instances of the app are launched → the second instance surfaces the first and exits rather than competing for the hotkey and the data store.
 
 **Environment**
@@ -221,22 +211,19 @@ A developer adds new commands to the launcher by writing an extension: a package
 - **FR-018**: System MUST copy the plain evaluated result to the clipboard when the user runs the calculation result.
 - **FR-019**: System MUST silently fall back to normal search results when an expression is incomplete or invalid, never showing an incorrect result and never interrupting typing with an error dialog.
 
-**Clipboard history**
-- **FR-020**: System MUST record text and image clipboard contents, with the source application and a timestamp, while the app is running.
-- **FR-021**: System MUST NOT record clipboard content that the system or source application marks as concealed, transient, or password-manager originated.
-- **FR-022**: Users MUST be able to browse, full-text search, preview, pin, delete individually, and bulk-clear clipboard entries.
-- **FR-023**: System MUST move a re-copied identical entry to the top of the history rather than creating a duplicate.
-- **FR-024**: System MUST paste the selected entry into the application that had focus before the launcher was summoned.
-- **FR-025**: System MUST enforce a user-configurable retention policy by entry count and by age, discarding the oldest entries when the limit is exceeded, and MUST allow the user to disable recording entirely.
-- **FR-026**: System MUST store clipboard history only on the local device, with no network transmission under any circumstance.
+> **FR-020 through FR-026 withdrawn 2026-12-22.** They specified clipboard history, which the
+> owner does not use and has removed from scope. The identifiers are retired rather than reused,
+> so that cross-references in `research.md`, `plan.md` and git history continue to resolve.
+> Kestrel still *writes* to the clipboard (FR-018) and *reads* the current clipboard for the
+> `{clipboard}` snippet placeholder (FR-030); it keeps no history of either.
 
 **Snippets**
 - **FR-027**: Users MUST be able to create, edit, organize, duplicate, and delete named snippets with a text body.
 - **FR-028**: System MUST support inserting a snippet by selecting it in the launcher.
-- **FR-029**: System MUST support expanding a snippet in place when the user types its assigned keyword in an editable field, removing the typed keyword.
+- **FR-029**: System MUST support expanding a snippet in place when the user types its assigned keyword in an editable field that uses the operating system's standard text input, removing the typed keyword. Applications that implement their own text input rather than using the system's are **outside this guarantee**: expansion there is not promised, not tested, and not treated as a defect when it misbehaves.
 - **FR-030**: System MUST resolve dynamic placeholders in snippet bodies for current date, current time, current clipboard content, and final cursor position.
 - **FR-031**: System MUST reject a snippet keyword that duplicates an existing keyword and MUST report the conflict.
-- **FR-032**: Users MUST be able to disable keyword expansion globally and to exclude specific applications from expansion.
+- **FR-032**: Users MUST be able to disable keyword expansion globally and to exclude specific applications from expansion. The exclusion list MUST ship pre-populated with applications known to implement their own text input, so that a user who never opens preferences is not exposed to mis-typed text by default. Users MUST be able to remove an application from that list to attempt expansion there at their own risk.
 
 **Window management**
 - **FR-033**: System MUST reposition and resize the frontmost window to left/right halves, four quarters, left/center/right thirds and two-thirds, maximize, center, and reasonable-size layouts.
@@ -267,14 +254,21 @@ A developer adds new commands to the launcher by writing an extension: a package
 - **FR-052b**: The extension protocol MUST be versioned, and the launcher MUST refuse an extension declaring a protocol version it does not support, naming the supported range.
 
 **Configuration, data, and privacy**
-- **FR-053**: System MUST provide a preferences surface for the global hotkey, per-layout hotkeys, appearance, result limits, clipboard retention, snippet expansion, excluded applications and folders, and extension management.
-- **FR-054**: System MUST persist all user data — preferences, clipboard history, snippets, Quicklinks, aliases, usage ranking — on the local device only.
+- **FR-053**: System MUST provide a preferences surface for the global hotkey, per-layout hotkeys, appearance, result limits, snippet expansion, excluded applications and folders, and extension management.
+- **FR-054**: System MUST persist all user data — preferences, snippets, Quicklinks, aliases, usage ranking — on the local device only.
 - **FR-055**: System MUST operate with full functionality while offline and MUST NOT require an account, sign-in, or any network call for any capability in this specification.
 - **FR-056**: System MUST NOT transmit queries, clipboard contents, snippet contents, file names, or usage data off the device; any network traffic may originate only from an explicitly user-installed extension.
-- **FR-057**: Users MUST be able to export their snippets and Quicklinks to a portable file and re-import them, so their data is never trapped in the application.
+> **FR-057 withdrawn 2026-12-22.** It required export and re-import of snippets and Quicklinks to
+> a portable file. The owner does not need data to survive a machine change and will reconfigure
+> from scratch. The identifier is retired, not reused. Data remains plainly inspectable on disk —
+> a single database file in a documented location — so nothing is locked away; there is simply no
+> feature built to move it.
 - **FR-058**: System MUST request each OS permission only at the point a dependent feature is first used, explaining what the permission enables, and MUST degrade that feature individually if the permission is denied.
 - **FR-059**: System MUST start automatically at login when the user enables that option, and MUST be fully usable within the cold-start budget defined in Success Criteria.
 - **FR-060**: System MUST update itself through a user-initiated or user-approved mechanism, and MUST NOT ship an auto-update path that bypasses user consent.
+- **FR-065**: System MUST write diagnostic events to a size-bounded, rotating local log file readable with standard macOS tools, capturing at minimum: feature failures and their cause, denied or revoked permissions, text-insertion failures with the target application identified, and each extension's captured error output with the owning extension named. The log MUST be local-only and MUST NOT contain any value governed by FR-049, nor snippet bodies or clipboard contents.
+- **FR-066**: System MUST NOT provide an in-application log viewer. Diagnostic detail is read from the log file with standard macOS tools; the in-application error surface required by FR-047 reports what failed and names the log as the place to look, rather than reproducing its contents.
+- **FR-067**: System MUST present all user-facing text in English, and MUST NOT include a translation layer or language-switching mechanism. This governs *wording only*: numbers, dates, times and the decimal separator MUST continue to follow the active system locale, as required by FR-016 and the locale edge case, so an English interface never misreads or misprints a locale-formatted value.
 
 **Scope exclusions (negative requirements)**
 - **FR-061**: System MUST NOT include any assistant/LLM chat, AI-authored commands, or AI-driven search within this specification's scope.
@@ -288,7 +282,6 @@ A developer adds new commands to the launcher by writing an extension: a package
 - **Searchable Item**: Anything the ranker can return — an application, a file, or a Command. Carries the text used for matching and the attributes used for display.
 - **Usage Record**: The per-query, per-item selection history that drives frequency-and-recency ranking. Local, resettable by the user.
 - **Alias**: A user-chosen short string that pins a specific Searchable Item to the top of results for that string.
-- **Clipboard Entry**: A captured clipboard payload with its content (text or image), content type, source application, creation timestamp, pinned flag, and size.
 - **Snippet**: A named reusable text body with an optional expansion keyword, optional dynamic placeholders, and an optional grouping label.
 - **Quicklink**: A named destination (web address or file path) with an optional argument placeholder and an optional preferred opening application.
 - **Window Layout**: A named target geometry (halves, quarters, thirds, maximize, center, next display) expressed relative to a display's usable area, plus the saved pre-layout geometry used for restore.
@@ -311,7 +304,7 @@ A developer adds new commands to the launcher by writing an extension: a package
 
 **Footprint — the product must be invisible when not in use**
 - **SC-005**: While idle in the background with no window open, the launcher consumes under 1% of a single CPU core averaged over 10 minutes.
-- **SC-006**: While idle with a clipboard history of 1,000 entries, resident memory stays under 150 MB.
+- **SC-006**: While idle with a full corpus loaded — at least 300 applications, 100 commands, and 200 snippets and Quicklinks — resident memory stays under 150 MB.
 - **SC-007**: Enabling start-at-login adds no more than 1 second to the user's perceived login-to-usable-desktop time.
 
 **Task completion — the capabilities must actually work**
@@ -319,17 +312,17 @@ A developer adds new commands to the launcher by writing an extension: a package
 *Measured by the owner against their own real daily usage over a 14-day trial period, not by user studies. This is a single-user project; a criterion that needs a test panel cannot be verified and therefore is not written here.*
 
 - **SC-008**: Across the owner's 30 most-frequently-launched applications, each is reachable as the top-ranked result by typing at most 4 characters, with no mouse interaction.
-- **SC-009**: Retrieving and pasting a specific clipboard entry copied earlier in the same session takes under 10 seconds end-to-end, hotkey to paste, in 9 of 10 timed attempts.
+- **SC-009**: *Withdrawn 2026-12-22 with clipboard history. Identifier retired, not reused.*
 - **SC-010**: Creating a new snippet and successfully expanding it by keyword takes under 3 minutes on the first attempt, without reading implementation code.
 - **SC-011**: Window layout commands place the window within 1 point of the mathematically correct target region for 100% of resizable windows across the 20 applications the owner uses most.
 - **SC-012**: Using only the written extension protocol documentation, a working extension that returns a result list can be built, installed, and run in under 30 minutes, verified by the owner against the documentation as written rather than against their memory of the implementation.
-- **SC-013**: After the 14-day trial, Kestrel has replaced the owner's previous launcher for the daily tasks covered by Stories P1 through P6, with no task requiring a fallback to the old tool.
+- **SC-013**: After the 14-day trial, Kestrel has replaced the owner's previous launcher for the daily tasks covered by Stories P1 through P5, with no task requiring a fallback to the old tool.
 
 **Reliability and trust**
 - **SC-014**: The launcher survives 7 consecutive days of normal use, including at least 10 sleep/wake cycles and at least 3 display reconfigurations, with zero crashes and with the global hotkey continuing to respond.
 - **SC-015**: 100% of extension crashes, hangs, and time-budget overruns leave the launcher responsive, verified by a deliberately misbehaving test extension.
 - **SC-016**: Across a full feature exercise of every capability in this specification, zero outbound network connections originate from the launcher itself, verified by network monitoring.
-- **SC-017**: 100% of clipboard copies originating from a password manager or marked concealed by the system are absent from recorded history, verified against every password manager the owner actually uses.
+- **SC-017**: *Withdrawn 2026-12-22 with clipboard history. Identifier retired, not reused.*
 - **SC-018**: After a forced termination mid-write, the launcher restarts successfully and loses at most the single in-flight record, in 100% of 50 trials.
 
 **Scope discipline**
@@ -348,10 +341,10 @@ A developer adds new commands to the launcher by writing an extension: a package
 - File search relies on the operating system's existing file index rather than the launcher maintaining its own full-disk index. This keeps footprint low and avoids duplicating a system service; the tradeoff is that search quality is bounded by that index and files excluded from it are not findable.
 
 **Scope boundaries chosen as defaults**
-- v1 ships the capabilities in Stories P1 through P6; the extension platform (P7) is specified here so the architecture accommodates it, but it may land in a later milestone without invalidating this specification.
+- v1 ships the capabilities in Stories P1 through P5; the extension platform (P6) is specified here so the architecture accommodates it, but it may land in a later milestone without invalidating this specification.
 - Extension distribution in v1 is local-folder installation only. A hosted extension store, remote discovery, and automatic extension updates are out of scope.
 - The extension platform is native-only (FR-052). Kestrel defines its own language-agnostic protocol; no third-party launcher's extension ecosystem is supported, and no JavaScript or Node runtime is assumed to be embedded. The accepted tradeoff is that the extension catalog starts empty and grows only from extensions written for Kestrel, in exchange for a far smaller v1, no third-party API surface to track, and no dependency on another vendor's developer terms.
-- Clipboard history defaults to text and image content with a 30-day / 1,000-entry retention limit, both user-adjustable; file-reference and rich-document clipboard types are out of scope for v1.
+- Clipboard history is **out of scope**, removed on 2026-12-22 at the owner's direction because they do not use the feature. Kestrel writes to the clipboard (calculation results) and reads the current clipboard (the `{clipboard}` snippet placeholder), but records no history, needs no pasteboard polling, and stores no copied content.
 - Unit conversion covers length, mass, temperature, data size, and duration. Live currency conversion is out of scope because it requires a network service, which conflicts with the offline-only requirement.
 - Themes and appearance are limited to following the system light/dark setting plus a small set of built-in presets; a full user-authored theming system is out of scope for v1.
 - Calendar integration, email integration, note-taking, and screenshot tooling are out of scope for v1.
@@ -372,6 +365,6 @@ A developer adds new commands to the launcher by writing an extension: a package
 
 ## Dependencies
 
-- **Operating system services**: application discovery locations, the system file index, the system clipboard and its privacy markers, the accessibility API for window control and text insertion, the global hotkey registration mechanism, and the secure credential store.
+- **Operating system services**: application discovery locations, the system file index, the system clipboard (read and write of the current item only), the accessibility API for window control and text insertion, the global hotkey registration mechanism, and the secure credential store.
 - **User-granted permissions**: Accessibility (window management, text insertion), Input Monitoring (keyword expansion, global hotkeys), Full Disk Access (file search coverage), and Automation (a subset of system commands). Each gates specific features only.
 - **No third-party hosted service** is a dependency for any v1 capability. This is a hard constraint, not a preference.

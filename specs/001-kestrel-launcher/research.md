@@ -1,0 +1,522 @@
+# Phase 0 Research: Kestrel
+
+**Feature**: [spec.md](./spec.md) | **Plan**: [plan.md](./plan.md) | **Date**: 2026-12-22
+
+All crate versions and publish dates were read from the crates.io API on 2026-12-22. Publish
+dates are not commit dates; where ongoing maintenance matters, the decision says so.
+
+Items marked **(verify)** are platform behaviours that are well established but were not
+re-tested against the current macOS release in this research pass. Each one has a spike task
+in [plan.md](./plan.md). They are recorded as open risks, not as settled facts.
+
+---
+
+## D-01: Implementation language
+
+**Decision**: Rust, single language, no Swift.
+
+**Rationale**: The owner directed it. More usefully, nothing in the research turned up a
+capability with no Rust path — every macOS API Kestrel needs is reachable through the `objc2`
+family or a small `extern "C"` block. The performance budgets (SC-001..SC-007) rule out a
+garbage-collected or interpreted runtime for the interaction path, and a single toolchain keeps
+the build to `cargo` with no Xcode project.
+
+**Alternatives considered**: Swift throughout — the path of least resistance for AppKit, rejected
+because the owner asked for Rust and because the budgets do not require it. A Swift shell over a
+Rust core is covered separately in D-02.
+
+---
+
+## D-02: UI layer
+
+**Decision**: Pure Rust against AppKit through `objc2` 0.6.5 and `objc2-app-kit` 0.3.2. A real
+`NSPanel` (borderless, non-activating) with an `NSVisualEffectView` background, an `NSTextField`
+for the query and an `NSTableView` for results. No Rust GUI toolkit.
+
+**Rationale**:
+- Native text rendering, vibrancy, Dark Mode and the accessibility tree come free. Every Rust GUI
+  toolkit draws into a window it owns, so each of those has to be fought for or given up.
+- `NSWindowCollectionBehavior::CanJoinAllSpaces | FullScreenAuxiliary` is how a panel appears over
+  a full-screen application (FR-002). AppKit does this; toolkits improvise.
+- `objc2` is the layer the rest of Rust-on-macOS already sits on — `winit` and `wgpu` depend on it,
+  which is where its ~206M downloads come from. The `objc2-app-kit` bindings are generated from the
+  macOS SDK headers, so API coverage tracks the SDK rather than a maintainer's spare time.
+- The closest public prior art for this exact window is `tauri-nspanel` 2.1.1, which exists
+  specifically because launcher-style panels need `NSPanel` rather than `NSWindow`.
+
+**Alternatives considered**:
+
+| Option | Why rejected |
+| --- | --- |
+| egui 0.38 / iced 0.14 / slint 1.19 | Each owns its window and event loop, so the `NSVisualEffectView` blur, native text and accessibility tree are lost or must be rebuilt. All route through `winit`, producing an `NSWindow`, not a non-activating `NSPanel`. |
+| gpui 0.3 | Closest on performance and uses Core Text, but its API churns with Zed's needs and nothing is documented for a non-activating panel. |
+| cacao 0.3.2 | Abandoned — last release 2023-08-01, still built on the pre-`objc2` `objc` crate. |
+| Swift/SwiftUI shell over a Rust core via uniffi 0.33 or swift-bridge | Genuinely viable, and the FFI cost is negligible (nanoseconds per call; a 20-row result set is microseconds to copy — irrelevant against a 50 ms budget). Rejected on the owner's single-language directive, not on technical merit. Kept as the documented fallback if the AppKit-in-unsafe-Rust cost proves worse than estimated. |
+
+**Strongest argument against this decision**: Kestrel will be written in hand-rolled `unsafe` Rust
+against AppKit, with no Interface Builder, no SwiftUI previews, and a pre-1.0 binding family that
+has taken a breaking minor bump roughly once a year. Delegates, data sources and target-action all
+need `define_class!` boilerplate. `NSTableView` cell reuse, retain/release errors and main-thread
+violations fail at runtime, not at compile time. Nearly every AppKit example in existence is Swift
+or Objective-C and must be translated by hand.
+
+**Mitigation**: keep the AppKit surface to one thin `kestrel-ui` crate — panel, text field, table,
+data source — and keep all logic in safe Rust behind a channel. If that crate grows past roughly
+1,500 lines, that is the signal to revisit the Swift-shell option.
+
+**Open risk (verify)**: no measured hotkey-to-visible-window numbers were found for *any* stack,
+Rust or Swift. The 100 ms budget rests on engineering reasoning: pre-create the panel at launch,
+keep it hidden, and on hotkey call `orderFrontRegardless` + `makeKeyWindow`, which is about one
+frame of work. This must be measured before the architecture is locked. See spike S-01.
+
+---
+
+## D-03: Global hotkey
+
+**Decision**: Carbon `RegisterEventHotKey`, via `global-hotkey` 0.11.0 (tauri-apps, published
+2026-12-03). Require ⌘ or ⌃ in any user-assigned combination.
+
+**Rationale**: It is the only mechanism that **requires no permission at all** and **consumes** the
+key combination so the frontmost application never sees it. That combination is what makes
+Principle V satisfiable — Kestrel's core summon-type-launch loop works on a machine where the user
+has granted nothing. The alternatives both fail one half: `NSEvent.addGlobalMonitorForEvents` can
+only observe, never swallow, and needs Accessibility trust anyway; `CGEventTap` can intercept but
+needs Input Monitoring at minimum, and the system disables taps that are slow or time out.
+
+**Known limits**: modifier-only triggers (double-tap ⌘) are not expressible. Option-only and
+Shift-only combinations do not fire reliably on recent macOS, hence the ⌘/⌃ requirement. Combinations
+the system already owns will conflict, which FR must surface at assignment time.
+
+**Alternatives considered**: `rdev` 0.5.3 — unmaintained since 2023-06-26, CGEventTap-based, rejected.
+`livesplit-hotkey` 0.8.1 — maintained but uses an event tap on macOS, so it inherits the permission
+requirement for no gain.
+
+---
+
+## D-04: Window management
+
+**Decision**: the Accessibility API (`AXUIElement`), bound through `objc2-application-services`,
+with a hand-written safe wrapper. Do not depend on `accessibility` / `accessibility-sys` 0.2.0
+beyond reference — it is thin and slow-moving (last publish 2025-03-22).
+
+**Approach**: frontmost PID from `NSWorkspace.frontmostApplication` →
+`AXUIElementCreateApplication(pid)` → `kAXFocusedWindowAttribute` → read and write
+`kAXPositionAttribute` / `kAXSizeAttribute` via `AXValueCreate`.
+
+**Rationale**: there is no other public API for moving another application's window.
+
+**Critical details that shape the implementation**:
+- Detect non-resizable windows with `AXUIElementIsAttributeSettable`, and **read the size back
+  after setting it** — many applications clamp to a minimum or snap to a grid (Terminal does).
+  FR-038 requires reporting this rather than silently failing.
+- Set position → size → position again on multi-display moves, because a resize can push the
+  window off-screen (FR-035).
+- AX coordinates are top-left-origin global; Cocoa's are bottom-left. This mismatch is a
+  guaranteed source of bugs and belongs in one conversion function.
+- Accessibility trust is cached per process and tied to **code signature plus path**. An unsigned
+  or re-signed dev build loses the grant. This makes stable local signing a prerequisite task,
+  not a packaging afterthought.
+- There is no notification when trust is granted; poll `AXIsProcessTrustedWithOptions`.
+
+**Expected failures**: `kAXErrorCannotComplete` on sandboxed, hung or Electron applications;
+full-screen spaces cannot be moved at all.
+
+---
+
+## D-05: Clipboard monitoring — **WITHDRAWN 2026-12-22**
+
+Superseded by the removal of clipboard history from scope. Kept as a record of what was
+investigated, not as a live decision.
+
+**What it decided**: poll `NSPasteboard.generalPasteboard.changeCount` on a ~500 ms timer, with a
+privacy filter skipping items marked `org.nspasteboard.ConcealedType`, `TransientType`,
+`AutoGeneratedType` or the legacy `com.agilebits.onepassword`.
+
+**Why it is gone**: Kestrel no longer records clipboard history, so there is nothing to poll for.
+It still writes the current pasteboard item (FR-018, calculation results) and reads it (FR-030,
+the `{clipboard}` snippet placeholder), both on explicit user action. Neither needs a timer,
+a change counter, or a privacy filter.
+
+**What this retired**: the entire open risk R-02, which was the highest-severity unknown in the
+plan — recent macOS releases have been adding pasteboard *read* privacy prompts for background
+applications, and a prompt firing on every copy would have made the clipboard story unshippable
+as designed. Removing the feature removed the question rather than deferring it. Spike S-02 is
+cancelled.
+
+**If clipboard history ever returns to scope**, this decision and R-02 both come back with it, and
+S-02 must run before any implementation.
+
+---
+
+## D-06: Keyword expansion and text insertion
+
+**Decision**: listen-only `CGEventTap` for keystroke observation (Input Monitoring permission),
+`CGEventPost` for backspaces, and `CGEventKeyboardSetUnicodeString` chunked to ≤20 UTF-16 units
+for short insertions (Accessibility permission). For long or rich bodies, fall back to
+save-pasteboard → write → ⌘V → restore after ~100-300 ms. Mark the temporary item
+`org.nspasteboard.TransientType` so that *other* clipboard managers the owner runs do not record
+it. Kestrel keeps no history of its own to protect, but borrowing a user's pasteboard without
+marking the borrowed item would pollute whatever tool does.
+
+**Rationale**: no maintained crate does this acceptably; `rdev` and `enigo` are both poor fits.
+Hand-roll on `objc2-core-graphics`. Derive characters with `CGEventKeyboardGetUnicodeString` rather
+than mapping keycodes, so the user's keyboard layout is respected.
+
+**This is the least reliable feature in the product**, and the plan treats it as such:
+- Secure Event Input (password fields, some terminals, 1Password) blocks the tap entirely. Detect
+  with `IsSecureEventInputEnabled()` and degrade visibly rather than silently.
+- Input-method composition breaks rolling-buffer logic. **Vietnamese Telex input is specifically
+  affected** — directly relevant to this owner.
+- Electron, JetBrains, VM and Remote Desktop applications drop or reorder fast synthetic events.
+  Inter-event delays are required, and per-application workarounds are likely.
+- Tap timeouts (`kCGEventTapDisabledByTimeout`) must be detected and the tap re-enabled.
+
+**Consequence for the plan**: Story **P3**'s keyword-expansion half is scheduled last within P3,
+and FR-032's global disable plus per-application exclusion list is not a nicety — it is the escape
+hatch for applications where this cannot be made to work.
+
+**Amended 2026-12-22**: the applications listed above that implement their own text input are now
+**outside FR-029's guarantee** entirely. Kestrel detects whether the focused field uses the
+system's standard text input and declines to expand when it does not, rather than attempting and
+mis-typing. The exclusion list ships pre-populated. This converts an open-ended per-application
+tuning burden into a bounded, testable promise — and a declined expansion is strictly better than
+a botched one, because a mis-typed line in someone's editor is worse than no expansion at all.
+
+---
+
+## D-07: File search
+
+**Decision**: the `MDQuery` C API from CoreServices, bound via `objc2-core-services` or a small
+hand-written `extern "C"` block (roughly ten symbols).
+
+**Rationale**: the spec already decided to use the OS index rather than building one (Assumptions).
+`MDQuery` is markedly simpler from Rust than `NSMetadataQuery`, which needs a running main run loop
+plus KVO and notification plumbing. Use `kMDQueryWantsUpdates` and `MDQueryStop` to cancel stale
+queries on each keystroke.
+
+**Caveats**: user input must be escaped inside query strings (`"…"cdw`). No TCC prompt for querying
+the index, but *opening* results in protected folders (Desktop, Documents, Downloads) may need
+consent. Spotlight can be disabled per volume, so an empty-index state must be designed, not
+assumed away.
+
+**Alternatives considered**: existing Rust spotlight crates — all abandoned.
+
+---
+
+## D-08: Secret storage
+
+**Decision**: `security-framework` 3.7.0 directly, using `SecItem` / generic password APIs. Namespace
+each extension's secrets by service name, e.g. `com.kestrel.ext.<id>`.
+
+**Rationale**: satisfies FR-049. No permission prompt for items the application itself created.
+`keyring` 4.2.0 is the cross-platform wrapper over the same thing, and this project is macOS-only
+forever, so the abstraction buys nothing.
+
+**Caveat**: keychain items are ACL'd to the code signature. Consistent local signing is required or
+dev builds will trigger "allow access" prompts — the same prerequisite D-04 surfaced.
+
+---
+
+## D-09: Application discovery
+
+**Decision**: scan the standard bundle directories (`/Applications`, `/Applications/Utilities`,
+`/System/Applications`(+`/Utilities`), `/System/Library/CoreServices`, `~/Applications`,
+`/System/Cryptexes/App/…` for Safari), read names from `Info.plist` via `NSBundle` with localized
+names from `NSFileManager.displayNameAtPath`, and watch for changes with `notify` 9.0.1 (FSEvents),
+debounced because installers write bundles incrementally.
+
+**Rationale**: satisfies FR-012 with no permission required. Icons via `NSWorkspace.iconForFile`,
+cached to disk. `LSCopyApplicationURLsForBundleIdentifier` resolves a bundle ID to a URL when
+needed.
+
+**Alternatives considered**: a Spotlight live query on
+`kMDItemContentType == 'com.apple.application-bundle'` also catches applications in non-standard
+locations and delivers its own update notifications. Rejected as the primary mechanism because it
+inherits every Spotlight-disabled failure mode from D-07 for the one feature that must never fail.
+Worth adding later as a supplementary source.
+
+---
+
+## D-10: Fuzzy matching
+
+**Decision**: `nucleo-matcher` 0.3.1 used **directly**. Not the `nucleo` wrapper.
+
+**Rationale**: `nucleo-matcher` is a Smith-Waterman-style aligner using the fzf v2 scoring model —
+bonuses for word boundaries, camelCase and consecutive characters, with affine gap penalties
+(distinct open and extend costs). It normalizes case and diacritics, operates on graphemes, and
+returns matched character indices for UI highlighting (FR-009, and the result rendering).
+
+The `nucleo` wrapper adds a lock-free multithreaded streaming worker designed for corpora of
+millions. Kestrel's corpus is roughly 500 items. Carrying threads and a notify callback for that
+would be complexity with no payoff — a direct violation of Principle VII.
+
+Expected cost: tens of microseconds per pass over ~500 short strings. The 50 ms budget (SC-002)
+will be spent on rendering, not matching.
+
+**Alternatives considered**:
+
+| Option | Why rejected |
+| --- | --- |
+| `fuzzy-matcher` 0.3.7 (SkimMatcherV2) | Frozen since 2020-10-04. Slower. Unicode handling is per-`char` with no normalization. |
+| `sublime_fuzzy` 0.7.0 | Frozen since 2020-12-19. Subsequence scoring only, no real alignment. |
+| `frizbee` 0.13.0 | Actively maintained, SIMD, and offers typo tolerance (`max_typos`) — genuinely attractive for a launcher, where "safri" → Safari is a real use case. Rejected for v1 because its API changes often at 0.13 and its scoring is tuned for code completion. Recorded as the designated fallback. |
+
+**Strongest counter-argument**: `nucleo-matcher` has had no release since 2024-02-20 and is still
+0.x. **Rebuttal**: it is a small, pure-algorithm crate with no I/O and no unsafe, pinned and
+maintained in-tree by Helix. If it were ever abandoned, vendoring it is a day's work.
+
+---
+
+## D-11: Ranking
+
+**Decision**: tiered matching first, then a frecency score within each tier.
+
+```
+tier    = exact | alias | prefix | word-boundary | scattered       (compared first)
+usage   = score * 2^(-(now - last_used) / half_life) + 1           (half_life = 7 days, updated lazily on use)
+final   = match_score_normalized * (1 + α * ln(1 + usage))
+          + β * exact_prefix_bonus
+          + γ * alias_hit
+```
+
+Separately, a **per-query override table**: "this exact query string led the user to this item"
+pins the learned result (FR-010, FR-011, and acceptance scenario 5 of Story P1).
+
+**Rationale**: the lazy-decay form stores one float plus one timestamp per item and updates in
+O(1) on use, with no periodic aging sweep — the cheapest thing that satisfies FR-010. Published
+alternatives were surveyed:
+
+| Source | Model |
+| --- | --- |
+| zoxide | +1 per access, multiplied at query time by a recency bucket (×4 under 1 h, ×2 under 1 day, ×0.5 under 1 week, ×0.25 older); global rescale when the total exceeds a cap |
+| z (rupa) | `10000 * rank * (3.75 / ((0.0001 * dt + 1) + 0.25))`, with a ×0.99 sweep when the total exceeds 9000 |
+| autojump | `w = sqrt(w² + 10²)` per visit — diminishing returns, no time decay |
+| Mozilla Places | `visit_count × average(transition_bonus × recency_bucket_weight)` over the 10 most recent visits |
+
+Exact constants above are from knowledge of those projects and should be checked against source
+before being quoted anywhere authoritative; the **model** is what matters here, and the chosen
+exponential form is a continuous version of zoxide's buckets.
+
+**Strongest counter-argument**: multiplicative frecency lets a heavily-used item with a weak match
+outrank an exact match — the single most irritating failure mode a launcher has.
+**Mitigation**: that is exactly why tier is compared *before* score, not blended into it.
+
+---
+
+## D-12: Storage
+
+**Decision**: `rusqlite` 0.44.0 with the `bundled` feature, `journal_mode=WAL`,
+`synchronous=NORMAL`, one transaction per record.
+
+**Rationale**: satisfies SC-018 (forced termination mid-write loses at most the in-flight record)
+with a mechanism that has decades of adversarial testing behind it. Gives secondary indexes and
+time-ordered queries for free — both of which would otherwise be hand-rolled. Bundling costs
+~1-1.5 MB of binary and a `cc` invocation, which is trivial with Xcode command-line tools already
+present.
+
+**Amended 2026-12-22**: the original form of this decision also sent clipboard images to a
+content-addressed blob store on disk, to keep SC-006 reachable. With clipboard history out of
+scope there is no binary payload at all — every stored value is text, and the blob store, its
+write-ordering rule and its garbage collector are all deleted. FTS5, listed above as a benefit,
+likewise has no consumer left ([D-13](#d-13-clipboard-history-search--withdrawn-2026-12-22)).
+Neither removal weakens the choice: `rusqlite` was justified by crash durability and indexing,
+and both still apply to snippets, Quicklinks, usage and aliases.
+
+**Alternatives considered**:
+
+| Option | Why rejected |
+| --- | --- |
+| `redb` 5.0.1 | Pure Rust, no C toolchain, equally crash-safe with a copy-on-write B-tree. Genuinely close. Rejected because every secondary index, time-ordered query and text search would be hand-written — work SQL does for free. |
+| `sled` 0.34.7 | The 1.0 rewrite never shipped, last release 2024-10-11, still beta, with a known memory footprint problem. Rejected outright. |
+| serde JSON / TOML files | Rewrites the whole file on every change and holds the dataset in RAM. Fails SC-006 and SC-018 together. Acceptable only for hand-editable preferences. |
+
+---
+
+## D-13: Clipboard history search — **WITHDRAWN 2026-12-22**
+
+Superseded by the removal of clipboard history from scope.
+
+**What it decided**: a linear fuzzy scan over in-memory previews rather than SQLite FTS5, on the
+reasoning that 1,000 entries at ~1 KB is ~1 MB of text and scans sub-millisecond.
+
+**Why it is gone**: there is no clipboard history to search.
+
+**What survives**: the conclusion that **FTS5 is not needed anywhere in Kestrel**. Clipboard
+history was its only candidate consumer; snippets and Quicklinks are matched by the same in-memory
+`nucleo-matcher` pass as applications and commands ([D-10](#d-10-fuzzy-matching)). The `rusqlite`
+choice in [D-12](#d-12-storage) is unaffected — it was justified by crash durability (SC-018) and
+by secondary indexes, never by full-text search.
+
+Spike S-03 remains, reduced to benchmarking the launcher corpus alone.
+
+---
+
+## D-14: Extension transport protocol
+
+**Decision**: JSON-RPC 2.0 *message semantics* carried as **newline-delimited JSON (NDJSON)** over
+the child's stdin/stdout. stderr is free-form log text, captured by the host. Host side:
+`tokio_util::codec::FramedRead` + `LinesCodec::new_with_max_length(4 MiB)`, decoded with
+`serde_json` 1.0.157.
+
+**Rationale**: FR-052 requires a language-agnostic protocol, which makes author effort the
+dominant criterion. An extension needs only "read a line, parse JSON, print JSON, flush" — about
+ten lines in bash with `jq`, Python, Go, Swift or Node. No length counting, no binary library. A
+newline can never appear inside a frame because JSON encoders escape newlines in strings. JSON-RPC
+semantics give request IDs, notifications and standard error codes without needing a JSON-RPC
+library on either side; roughly 50 lines of serde structs cover the host.
+
+Prior art for exactly this shape: the MCP stdio transport is JSON-RPC 2.0 over newline-delimited
+JSON, with plugin servers in every major language — the strongest available evidence that authors
+find the pattern easy.
+
+**Alternatives considered**:
+
+| Option | Why rejected |
+| --- | --- |
+| LSP-style `Content-Length` framing | Robust and binary-safe, but every author must implement header parsing and byte counting, and miscounting UTF-8 bytes versus characters is *the* classic LSP client bug. NDJSON gives the same guarantees for JSON payloads. |
+| MessagePack (`rmp-serde` 1.3.1) | Smaller and faster, but requires a library in every language and cannot be tested by hand with `echo`. Payloads here are dozens of rows; the speed gain is irrelevant. |
+| `jsonrpsee` 0.26.2 | A server framework for HTTP/WebSocket. Large dependency for something `serde_json` already does. |
+| Ad-hoc JSON with no envelope | Marginally simpler now; request IDs, cancellation and error codes would all be reinvented later. |
+
+**Strongest counter-argument**: NDJSON breaks if an extension writes anything else to stdout — a
+stray `print()` or a library banner. (Content-Length framing breaks identically.)
+**Mitigation, written into the contract**: stdout is reserved for protocol frames; a line that
+fails to parse is logged and skipped rather than fatal, which is the forgiving choice for authors;
+"log to stderr" is stated prominently in the author guide. Binary data such as icons is passed as
+file paths, not base64.
+
+---
+
+## D-15: Extension process supervision
+
+**Decision**: `tokio` 1.55 `process::Command`, each extension spawned into **its own process group**
+(`process_group(0)`, or `process-wrap` 11.1.0), with one supervisor task per process owning stdin
+writes, stdout frame decoding, stderr drain and `wait()`. Every call wrapped in
+`tokio::time::timeout`. Termination is SIGTERM to the group → ~500 ms grace → SIGKILL to the group.
+
+**Rationale**: this is what Principle VI requires. The specific pitfalls it avoids:
+
+1. **Pipe deadlock** — a child blocks once it fills the ~64 KiB pipe buffer. stdout *and* stderr
+   must be drained concurrently from the moment of spawn, and `wait()` must never be called before
+   the readers run. stderr goes into a bounded ring buffer (last 64 KiB) so a log flood cannot
+   exhaust host memory.
+2. **Zombies** — always `.await` `child.wait()`; set `kill_on_drop(true)` as a backstop.
+3. **Orphaned grandchildren** — `Child::kill()` signals only the direct child. A shell script that
+   spawned `curl` leaves it running. Killing the process group is the fix.
+4. **Exit classification** — clean (`success()`), error (`code() == Some(n≠0)`), crash
+   (`signal() == Some(sig)`), hung (timeout fired while alive), protocol death (stdout EOF while
+   alive). All five are distinct states the UI must be able to report (FR-047).
+5. **`pre_exec` safety** — only async-signal-safe calls in that closure (`setrlimit`, `setpgid`,
+   `close`); no allocation, no locks, because the child forked from a multithreaded tokio process.
+
+The UI thread never awaits an extension; results arrive over channels, with a per-extension
+semaphore and a global cap on concurrent extension processes.
+
+**Alternatives considered**: `std::process` with threads — workable but timeouts and cancellation
+would be rebuilt by hand, and the project already needs async. `async-process` 2.6.0 (smol) — fine
+in isolation, rejected to avoid running two runtimes. `command-group` 5.0.1 — superseded by
+`process-wrap`, last publish 2023-11-18.
+
+**Honest limitation, to be documented in the contract**: a descendant that calls `setsid()` or
+`setpgid()` leaves the group and cannot be reliably tracked. macOS has no cgroup equivalent
+available to an unprivileged application. Kestrel kills the extension's process group; processes an
+extension *deliberately* detaches are outside its control.
+
+---
+
+## D-16: Extension resource limits — **CONSTITUTION CONFLICT**
+
+**Decision**:
+- CPU time: `RLIMIT_CPU` in `pre_exec`. Works on macOS.
+- File descriptors: `RLIMIT_NOFILE`. Core dumps: `RLIMIT_CORE=0`. Both work.
+- Wall clock: `tokio::time::timeout`. Works.
+- **Memory: a polling watchdog, not a limit.** Sample `proc_pid_rusage(pid, RUSAGE_INFO_V2+)` →
+  `ri_phys_footprint` every 250-500 ms; terminate the process group if the footprint stays over
+  budget across consecutive samples.
+
+**Rationale**: `RLIMIT_AS` / `RLIMIT_DATA` / `RLIMIT_RSS` are *accepted* by `setrlimit` on macOS
+but **not effectively enforced** — `malloc` uses `mmap`, and the kernel does not enforce RSS. **(verify)**
+macOS offers no cgroups. Jetsam memory limits are entitlement-gated and unavailable to an ordinary
+application. `RLIMIT_NPROC` is per-*user*, not per-process-tree, so using it would throttle the
+owner's own shell.
+
+`ri_phys_footprint` is the same number Activity Monitor shows as "Memory", needs no entitlement for
+a child you spawned, and is therefore the honest mechanism available.
+
+**The conflict**: Constitution Principle VI states that an extension which "crashes, hangs, **leaks
+memory**, or exceeds its execution time budget MUST leave the launcher responsive". Crash, hang and
+time budget are enforceable. A memory leak is **detectable and punishable, but not preventable** —
+between two samples an extension can allocate without bound, pushing the system into memory
+compression or swap.
+
+**What the plan does about it**: this is recorded in plan.md's Complexity Tracking as a deviation,
+and the plan recommends amending the constitution to v1.1.0 so Principle VI says what is true:
+*"Memory growth is monitored and violators are terminated within one sampling interval; macOS
+offers no hard memory limit for a child process."* The launcher itself stays responsive regardless,
+because the pressure lands on the child — the principle's actual intent survives; only its
+enforcement claim needs correcting.
+
+---
+
+## D-17: Extension sandboxing
+
+**Decision**: **no sandbox in v1**, documented plainly. The security boundary is user trust at
+install time: show the manifest, show what the extension declares, require explicit confirmation.
+
+**Rationale**:
+- `sandbox_init` / `sandbox-exec` seatbelt profiles still work and are used internally by Apple,
+  Chromium and Firefox, but SBPL is undocumented, private, can change without notice, and fails
+  opaquely. It also breaks interpreters — a Python or Node extension needs a long list of file-read
+  allowances. **(verify)**
+- App Sandbox entitlements apply only to code-signed bundles and are *inherited* by children. If
+  Kestrel were sandboxed, every extension would inherit a sandbox too restrictive to be useful —
+  it would block running arbitrary user executables, which is the entire feature.
+- Endpoint Security requires entitlements from Apple. Unavailable.
+
+**Strongest counter-argument**: without a sandbox, an extension runs with the user's full
+privileges. That is the same trust model as Alfred workflows, shell plugins and VS Code extensions
+— the norm for local developer tools — but it should be stated rather than glossed over.
+
+**Important clarification this forces**: Principle VI is about **stability** (crash, hang, runaway
+memory), **not security**. The spec and the extension contract must both say so explicitly, so no
+one later mistakes process isolation for a security boundary.
+
+**Optional later**: an opt-in experimental seatbelt profile for extensions that declare no network
+and no filesystem needs.
+
+---
+
+## D-18: Extension manifest format
+
+**Decision**: TOML (`kestrel-extension.toml`), parsed with `toml` 1.2.3 + serde with
+`#[serde(deny_unknown_fields)]`. Publish a JSON Schema generated by `schemars` 1.2.3 from the same
+Rust types so editors can validate and autocomplete. Invariants the type system cannot express
+(unique command IDs, preference defaults matching their declared type) go in a `validate()`
+function, which is also what satisfies FR-050.
+
+**Rationale**: TOML has comments, no indentation traps, and is the Rust-ecosystem norm. Arrays of
+tables (`[[commands]]`) read naturally for command lists. JSON stays on the wire (D-14) where
+machines write it; TOML is for the file a human hand-authors.
+
+**Alternatives considered**: JSON — universal and better served by schema tooling, rejected for a
+hand-authored file because it has no comments and is unforgiving about trailing commas. YAML —
+rejected outright: `serde_yaml` is deprecated (0.9.34+deprecated, 2024-03-25), the community forks
+are fragmented, and YAML's implicit typing has well-known traps.
+
+**Strongest counter-argument**: the most comparable launcher ecosystems use JSON manifests, so
+authors may arrive expecting it. **Rebuttal**: the `schemars`-generated schema serves both formats,
+and accepting `kestrel-extension.json` as an equivalent is a small later addition. Supporting both
+in v1 would be two code paths for one job — Principle VII.
+
+---
+
+## Summary of open risks
+
+| ID | Risk | Severity | Spike |
+| --- | --- | --- | --- |
+| R-01 | No measured latency figures exist for any stack; the 100 ms budget is reasoned, not proven | High — invalidates D-02 if wrong | S-01 |
+| ~~R-02~~ | **Retired 2026-12-22.** Recent-macOS pasteboard read prompts firing for a background agent. Was the highest-severity risk in the plan. Removing clipboard history from scope removed the question outright rather than deferring it; spike S-02 is cancelled. Returns if clipboard history ever returns. | — | — |
+| R-03 | `RLIMIT_AS` non-enforcement on macOS means Principle VI overpromises | Medium — needs a constitution amendment, not a code change | D-16 |
+| R-04 | Keyword expansion is unreliable under Secure Input and under IME composition (including Vietnamese Telex) | **Reduced 2026-12-22** — FR-029 now guarantees expansion only where the system's standard text input is used, so applications implementing their own input are out of scope rather than an open-ended tuning burden. Remaining risk is mitigated by FR-032's shipped exclusion list and global disable | S-04 (reduced) |
+| R-05 | `objc2-*` crates are pre-1.0 with roughly annual breaking bumps | Low — budget one upgrade per year | — |
+| R-06 | Accessibility and Keychain grants are bound to code signature; unsigned dev builds lose them | Medium — makes stable local signing a prerequisite, not an afterthought | — |
