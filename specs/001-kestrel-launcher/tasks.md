@@ -299,7 +299,14 @@ stories are built is a rewrite, not a refactor.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [X] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
+- [ ] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
+  - **Marked done too early; reopened 2026-12-22.** Six of FR-053's seven areas are real:
+    global hotkey and per-layout hotkeys (`HotkeyAction::{Summon, Layout(..)}`), appearance,
+    result limits, snippet expansion, and excluded applications and folders. The seventh,
+    extension management, was an `extensions_placeholder()` whose text said the feature would
+    appear "once extension support ships" — which it did, earlier the same day, in US6. A
+    placeholder is not a surface for managing anything, and that sentence told the owner
+    something false.
 - [X] T134 [P] Implement start-at-login in `crates/kestrel-platform/src/login_item.rs` (FR-059)
 - [X] T135 [P] Implement file search via the `MDQuery` C API in `crates/kestrel-platform/src/spotlight.rs` as a distinct explicitly-invoked mode, so file results never crowd out applications and commands in the default query (FR-013)
 - [X] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
@@ -314,11 +321,18 @@ stories are built is a rewrite, not a refactor.
 - [X] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
 - [X] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
 - [ ] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
-  - **Code audit done 2026-12-22, walk still owed.** `crates/kestrel-ui/` contains no mouse
-    handler at all: no `mouseDown`, no `NSButton` target/action, no click path. Every surface
-    (search, results, confirm, preferences, extension install) is driven by key commands, and
-    `extension_install` reuses the keyboard `Confirmation` rather than adding a second gate.
-    Nothing to fix was found. The walk itself still needs a person with the trackpad disabled.
+  - **The first audit was wrong; corrected 2026-12-22.** It reported "no mouse handler at all"
+    and "nothing to fix was found". That was reached by grepping `crates/kestrel-ui/src/*.rs`,
+    a glob that matches only files directly in `src/` and never descends into
+    `src/preferences/` — which is where every `NSButton` target-action pair in this codebase
+    lives (`list_editor.rs`, `general_tab.rs`, `hotkey_editor.rs`, `snippets_tab.rs`).
+  - **What is actually known.** The search panel, result list, confirmation gate and extension
+    install flow are driven by key commands and have no mouse handler. The preferences window
+    uses push buttons and pop-ups. Those are not inherently mouse-only — AppKit offers Tab and
+    Space — but nothing in `src/preferences/` sets a key view loop, an initial first responder,
+    a default button or any key equivalent, so reachability there is **unverified**, neither
+    established nor disproved. That is what the walk needs to settle, and it is now the
+    specific thing to look at first.
 - [ ] T144 Verify zero-permission usefulness on a clean account per quickstart.md Scenario 7d — summon, search, launch and calculate must all work, and every other feature must be clearly marked unavailable with a route to enable it (Principle V)
   - Needs a freshly created macOS account, so it cannot be done from this one. What it will
     check is already true by construction: summon, search, launch and calculate use no TCC
