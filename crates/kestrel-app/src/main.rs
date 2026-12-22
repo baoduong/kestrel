@@ -1325,8 +1325,19 @@ fn build_panel(mtm: MainThreadMarker) -> (Panel, QueryField, ResultList) {
 /// on applications it should decline.
 fn start_expansion(store: Option<&Store>) -> (Option<expansion::Tap>, bool, Vec<String>) {
     let tap = expansion::Tap::start();
-    if tap.is_none() {
-        eprintln!("kestrel: keyword expansion is off; grant Input Monitoring to enable it");
+
+    // Asked directly, because the tap cannot answer it. CGEventTapCreate
+    // returns a valid port whether or not Input Monitoring was granted and
+    // then silently delivers nothing, so a tap that exists proves only that
+    // macOS was willing to make one. Without this the owner types a keyword,
+    // nothing happens, and the launcher has not noticed either (FR-058).
+    let listening = permissions::Permission::InputMonitoring.state();
+    if tap.is_none() || listening != permissions::State::Granted {
+        eprintln!(
+            "kestrel: keyword expansion is off — grant Input Monitoring to \"Kestrel\" in\n\
+             System Settings > Privacy & Security > Input Monitoring, then restart Kestrel.\n\
+             Everything else works without it."
+        );
         logging::record(&logging::Event::PermissionDenied(
             logging::Permission::InputMonitoring,
             logging::GrantFailure::Denied,
