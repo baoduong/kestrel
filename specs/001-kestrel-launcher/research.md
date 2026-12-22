@@ -98,9 +98,23 @@ the steady-state p95 would have hidden it; reporting it separately is what makes
    `addSubview`, `makeFirstResponder` and `reloadData` as **safe typed methods**. The spike
    contains **zero `unsafe` blocks**, and the workspace lint `unsafe_code = "warn"` combined with
    `-D warnings` proves it rather than asserting it.
-2. **No `define_class!` subclass was needed** for the panel to take key status. The
-   `NonactivatingPanel` style mask was sufficient, removing the delegate/subclass boilerplate
-   D-02 flagged as the main ergonomic cost.
+2. ~~**No `define_class!` subclass was needed** for the panel to take key status.~~
+   **RETRACTED 2026-12-22 — this was wrong.** The spike called `makeKeyWindow()` and discarded
+   the result, and its silence was mistaken for evidence. When the production panel asserted key
+   status instead of assuming it (`crates/kestrel-bench/src/bin/verify_panel.rs`), the check
+   **failed**: a borderless `NSPanel` returns false from `canBecomeKeyWindow` by default, and
+   `NonactivatingPanel` does not change that. A `define_class!` subclass overriding
+   `canBecomeKeyWindow` and `canBecomeMainWindow` **is required**, and task T025 is real work
+   rather than the formality this entry claimed.
+
+   The failure mode this nearly shipped is the quiet kind: the panel appears, looks correct, and
+   every keystroke goes to the application underneath it. Finding 1 above still stands for the
+   spike, but the production panel does carry one `unsafe` block — sending the superclass
+   initializer to a subclass allocation, which the typed bindings cannot express. It has a SAFETY
+   comment stating the three conditions that make it sound.
+
+   **The lesson is cheap here and expensive later: a call whose return value is discarded proves
+   nothing.** Every remaining AppKit task should assert the state it intends to establish.
 
 **What this measurement does not cover**, stated so the PASS is not read as broader than it is:
 the Carbon hotkey callback latency (measured separately would require synthesizing a key press,

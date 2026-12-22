@@ -1,0 +1,227 @@
+//! The result list.
+//!
+//! Deliberately not an `NSTableView`, which the plan named. A table earns its
+//! complexity through cell reuse over hundreds of rows; this list shows at
+//! most `VISIBLE_ROWS`. Fixed labels need no data source, no delegate kept
+//! alive against AppKit's weak reference, and no `reloadData` — updating eight
+//! strings is both less code and less work per keystroke.
+//!
+//! Revisit if the list ever scrolls.
+
+use objc2::MainThreadOnly;
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSColor, NSFont, NSForegroundColorAttributeName, NSImageView, NSTextField, NSView, NSWorkspace,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSAttributedString, NSMutableAttributedString, NSPoint, NSRange, NSRect,
+    NSSize, NSString,
+};
+
+pub const VISIBLE_ROWS: usize = 8;
+
+const ROW_HEIGHT: f64 = 38.0;
+const PADDING: f64 = 18.0;
+const ICON_SIZE: f64 = 24.0;
+
+pub struct Row {
+    pub title: String,
+    pub subtitle: Option<String>,
+    /// Grapheme positions in `title` that the query matched, from the matcher.
+    pub highlights: Vec<u32>,
+    /// Bundle path whose icon to show. Only the visible rows are ever loaded,
+    /// so the cost is eight icons rather than one per installed application.
+    pub icon_path: Option<String>,
+}
+
+pub struct ResultList {
+    container: Retained<NSView>,
+    icons: Vec<Retained<NSImageView>>,
+    titles: Vec<Retained<NSTextField>>,
+    subtitles: Vec<Retained<NSTextField>>,
+    selected: usize,
+    shown: usize,
+}
+
+impl ResultList {
+    #[must_use]
+    pub fn new(mtm: MainThreadMarker, width: f64, height: f64) -> Self {
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+        let container = NSView::initWithFrame(NSView::alloc(mtm), frame);
+
+        let mut icons = Vec::with_capacity(VISIBLE_ROWS);
+        let mut titles = Vec::with_capacity(VISIBLE_ROWS);
+        let mut subtitles = Vec::with_capacity(VISIBLE_ROWS);
+
+        for index in 0..VISIBLE_ROWS {
+            // Rows are laid out from the top down, but AppKit's origin is at
+            // the bottom left, so row 0 sits highest.
+            let offset = f64::from(u32::try_from(index + 1).unwrap_or(0)) * ROW_HEIGHT;
+            let y = height - offset;
+
+            let icon_frame = NSRect::new(
+                NSPoint::new(PADDING, y + 7.0),
+                NSSize::new(ICON_SIZE, ICON_SIZE),
+            );
+            let icon = NSImageView::initWithFrame(NSImageView::alloc(mtm), icon_frame);
+
+            let title = label(mtm, width * 0.52, y + 8.0, 17.0, true);
+            title.setFrameOrigin(NSPoint::new(PADDING + ICON_SIZE + 12.0, y + 8.0));
+            let subtitle = label(mtm, width * 0.38, y + 8.0, 13.0, false);
+            subtitle.setFrameOrigin(NSPoint::new(width * 0.58, y + 10.0));
+
+            container.addSubview(&icon);
+            container.addSubview(&title);
+            container.addSubview(&subtitle);
+            icons.push(icon);
+            titles.push(title);
+            subtitles.push(subtitle);
+        }
+
+        Self {
+            container,
+            icons,
+            titles,
+            subtitles,
+            selected: 0,
+            shown: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn view(&self) -> &NSView {
+        &self.container
+    }
+
+    pub fn set_rows(&mut self, rows: &[Row]) {
+        self.shown = rows.len().min(VISIBLE_ROWS);
+        self.selected = 0;
+
+        for index in 0..VISIBLE_ROWS {
+            if let Some(row) = rows.get(index) {
+                let subtitle = row.subtitle.clone().unwrap_or_default();
+                self.subtitles[index].setStringValue(&NSString::from_str(&subtitle));
+                let attributed = highlighted(&row.title, &row.highlights);
+                self.titles[index].setAttributedStringValue(&attributed);
+                self.icons[index].setImage(icon_for(row.icon_path.as_deref()).as_deref());
+            } else {
+                self.subtitles[index].setStringValue(&NSString::from_str(""));
+                self.titles[index].setStringValue(&NSString::from_str(""));
+                self.icons[index].setImage(None);
+            }
+        }
+        self.paint_selection();
+    }
+
+    /// Shows a message in place of results, for the empty state.
+    pub fn set_message(&mut self, message: &str) {
+        self.shown = 0;
+        self.selected = 0;
+        for index in 0..VISIBLE_ROWS {
+            self.subtitles[index].setStringValue(&NSString::from_str(""));
+            self.icons[index].setImage(None);
+            let text = if index == 0 { message } else { "" };
+            self.titles[index].setStringValue(&NSString::from_str(text));
+        }
+        self.paint_selection();
+    }
+
+    pub fn move_down(&mut self) {
+        if self.shown > 0 {
+            self.selected = (self.selected + 1) % self.shown;
+            self.paint_selection();
+        }
+    }
+
+    pub fn move_up(&mut self) {
+        if self.shown > 0 {
+            self.selected = if self.selected == 0 {
+                self.shown - 1
+            } else {
+                self.selected - 1
+            };
+            self.paint_selection();
+        }
+    }
+
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        (self.shown > 0).then_some(self.selected)
+    }
+
+    /// Selection is shown by text colour rather than a highlight bar. A bar
+    /// needs a view behind the labels and an extra redraw; colour is one
+    /// property per row and reads just as clearly at this size.
+    fn paint_selection(&self) {
+        for index in 0..VISIBLE_ROWS {
+            let active = index == self.selected && index < self.shown;
+            let colour = if active {
+                NSColor::labelColor()
+            } else {
+                NSColor::secondaryLabelColor()
+            };
+            self.titles[index].setTextColor(Some(&colour));
+        }
+    }
+}
+
+/// Builds the title with matched characters drawn in the accent colour.
+///
+/// Positions arrive as grapheme offsets but `NSAttributedString` ranges are in
+/// UTF-16 code units, so each position is converted through the actual string.
+/// Skipping that step miscolours every title containing a non-ASCII character,
+/// which on a Vietnamese system is most of them.
+fn highlighted(title: &str, positions: &[u32]) -> Retained<NSAttributedString> {
+    let full = NSString::from_str(title);
+    let attributed = NSMutableAttributedString::from_nsstring(&full);
+
+    if positions.is_empty() {
+        return attributed.into_super();
+    }
+
+    let mut utf16_offset = 0usize;
+    let mut marks: Vec<(usize, usize)> = Vec::with_capacity(positions.len());
+    for (index, grapheme) in title.chars().enumerate() {
+        let width = grapheme.len_utf16();
+        if positions.contains(&u32::try_from(index).unwrap_or(u32::MAX)) {
+            marks.push((utf16_offset, width));
+        }
+        utf16_offset += width;
+    }
+
+    let accent = NSColor::controlAccentColor();
+    for (location, length) in marks {
+        let range = NSRange { location, length };
+        unsafe {
+            attributed.addAttribute_value_range(NSForegroundColorAttributeName, &accent, range);
+        }
+    }
+
+    attributed.into_super()
+}
+
+fn icon_for(path: Option<&str>) -> Option<Retained<objc2_app_kit::NSImage>> {
+    let path = path?;
+    let workspace = NSWorkspace::sharedWorkspace();
+    Some(workspace.iconForFile(&NSString::from_str(path)))
+}
+
+fn label(
+    mtm: MainThreadMarker,
+    width: f64,
+    y: f64,
+    size: f64,
+    leading: bool,
+) -> Retained<NSTextField> {
+    let x = if leading { PADDING } else { 0.0 };
+    let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, ROW_HEIGHT - 10.0));
+    let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), frame);
+
+    field.setBezeled(false);
+    field.setDrawsBackground(false);
+    field.setEditable(false);
+    field.setSelectable(false);
+    field.setFont(Some(&NSFont::systemFontOfSize(size)));
+    field.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    field
+}

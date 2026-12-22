@@ -2,7 +2,354 @@
 //!
 //! Runs as a background agent with no Dock icon, summoned by a global hotkey.
 
+use kestrel_core::corpus::{Corpus, Exclusions, ItemId, SearchableItem};
+use kestrel_core::matcher::Matcher;
+use kestrel_core::ranking::{UsageHistory, UsageRecord};
+use kestrel_platform::apps::{self, App};
+use kestrel_platform::hotkey::{Binding, Hotkey};
+use kestrel_platform::watch::AppWatcher;
+use kestrel_store::Store;
+use kestrel_ui::panel::Panel;
+use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
+use kestrel_ui::runloop;
+use kestrel_ui::search::{Command, QueryField};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+use objc2_foundation::{MainThreadMarker, NSPoint};
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// How long the loop waits for an event before checking the hotkey again.
+/// Short enough that a press feels immediate, long enough that an idle agent
+/// is not spinning: Principle II caps idle CPU at 1% of one core.
+const TICK: Duration = Duration::from_millis(40);
+
+const PANEL_WIDTH: f64 = 680.0;
+const LIST_HEIGHT: f64 = 348.0;
+
 fn main() {
-    // Scaffolding only. The NSApplication bootstrap lands in task T021.
-    println!("kestrel {}", env!("CARGO_PKG_VERSION"));
+    let Some(mtm) = MainThreadMarker::new() else {
+        eprintln!("kestrel must run on the main thread");
+        std::process::exit(1);
+    };
+
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+
+    // A store that will not open must not stop the launcher. Ranking degrades
+    // to match quality alone, which is still a working launcher.
+    let mut store = match Store::open() {
+        Ok(store) => Some(store),
+        Err(error) => {
+            eprintln!("kestrel: running without learned ranking: {error}");
+            None
+        }
+    };
+
+    // Exclusions come from the store, so they must be read before the first
+    // corpus is built or the owner's hidden applications appear until the
+    // first rescan.
+    let rules = exclusions(store.as_ref());
+
+    let mut installed = apps::discover();
+    let Ok(mut corpus) = Corpus::try_from(items(&installed, &rules)) else {
+        eprintln!("kestrel: could not build the search corpus");
+        std::process::exit(1);
+    };
+
+    // A failed watch costs live updates, never the launcher: the owner would
+    // need a restart to see a newly installed application, nothing worse.
+    let watcher = AppWatcher::start();
+    if watcher.is_none() {
+        eprintln!("kestrel: not watching for new applications; restart to pick them up");
+    }
+
+    let binding = Binding::default();
+    let hotkey = match Hotkey::register(binding) {
+        Ok(hotkey) => hotkey,
+        Err(error) => {
+            eprintln!("kestrel: {error}");
+            std::process::exit(1);
+        }
+    };
+
+    let panel = Panel::new(mtm);
+    let field = QueryField::new(mtm, PANEL_WIDTH - 36.0);
+    field
+        .view()
+        .setFrameOrigin(NSPoint::new(18.0, LIST_HEIGHT + 4.0));
+    panel.content_view().addSubview(field.view());
+
+    let mut list = ResultList::new(mtm, PANEL_WIDTH, LIST_HEIGHT);
+    panel.content_view().addSubview(list.view());
+
+    let mut matcher = Matcher::default();
+    let mut shown: Vec<ItemId> = Vec::new();
+    let mut open = false;
+
+    eprintln!(
+        "kestrel ready: {} applications, press {}",
+        installed.len(),
+        binding.describe()
+    );
+
+    loop {
+        runloop::pump_once(mtm, TICK);
+
+        // Rescan only while the panel is hidden. A directory walk during a
+        // summon would land straight on the interaction path that SC-002
+        // constrains, and the owner cannot see a corpus change mid-query.
+        if !open && watcher.as_ref().is_some_and(AppWatcher::take_stale) {
+            installed = apps::discover();
+            if let Ok(rebuilt) = Corpus::try_from(items(&installed, &rules)) {
+                corpus = rebuilt;
+            }
+        }
+
+        if hotkey.pressed() {
+            if open {
+                dismiss(&panel, &field, &mut open);
+            } else {
+                field.clear();
+                panel.show(mtm);
+                open = true;
+                refresh(
+                    &mut matcher,
+                    &corpus,
+                    &field,
+                    &mut list,
+                    &mut shown,
+                    &installed,
+                    store.as_ref(),
+                );
+            }
+        }
+
+        if !open {
+            continue;
+        }
+
+        if field.take_dirty() {
+            refresh(
+                &mut matcher,
+                &corpus,
+                &field,
+                &mut list,
+                &mut shown,
+                &installed,
+                store.as_ref(),
+            );
+        }
+
+        for command in field.take_commands() {
+            match command {
+                Command::MoveDown => list.move_down(),
+                Command::MoveUp => list.move_up(),
+                Command::Dismiss => dismiss(&panel, &field, &mut open),
+                Command::Activate => {
+                    activate(&list, &shown, &installed, &field, &mut store);
+                    dismiss(&panel, &field, &mut open);
+                }
+            }
+        }
+    }
+}
+
+fn items(installed: &[App], rules: &Exclusions) -> Vec<SearchableItem> {
+    installed
+        .iter()
+        .map(|app| {
+            let id = ItemId::App(app.bundle_id.clone());
+            let location = app.path.to_string_lossy().into_owned();
+            (id, location, app)
+        })
+        .filter(|(id, location, _)| !rules.excludes(id, location))
+        .map(|(id, _, app)| SearchableItem {
+            id,
+            title: app.name.clone(),
+            subtitle: Some(app.bundle_id.clone()),
+            keywords: Vec::new(),
+        })
+        .collect()
+}
+
+/// Reads the owner's exclusion lists (FR-014). Absent or malformed settings
+/// mean "exclude nothing", never a failure to start.
+fn exclusions(store: Option<&Store>) -> Exclusions {
+    let Some(store) = store else {
+        return Exclusions::default();
+    };
+    let read = |key: &str| -> Vec<String> {
+        store
+            .preference(key)
+            .ok()
+            .flatten()
+            .and_then(|value| serde_json::from_value::<Vec<String>>(value).ok())
+            .unwrap_or_default()
+    };
+    Exclusions::new(read("excluded_apps"), read("excluded_folders"))
+}
+
+fn dismiss(panel: &Panel, field: &QueryField, open: &mut bool) {
+    panel.hide();
+    field.clear();
+    let _ = field.take_dirty();
+    *open = false;
+}
+
+/// Repeats if the text moved while the search ran: a fast typist can commit
+/// another character mid-render, and showing a prefix they have already typed
+/// past is the stale-results failure the spec calls out. Bounded so a held
+/// key cannot spin here; the next tick takes what is left.
+fn refresh(
+    matcher: &mut Matcher,
+    corpus: &Corpus,
+    field: &QueryField,
+    list: &mut ResultList,
+    shown: &mut Vec<ItemId>,
+    installed: &[App],
+    store: Option<&Store>,
+) {
+    const MAX_CATCHUP: usize = 4;
+
+    for _ in 0..MAX_CATCHUP {
+        let rendered = render(matcher, corpus, field, list, shown, installed, store);
+        if rendered == field.query() {
+            return;
+        }
+    }
+}
+
+fn render(
+    matcher: &mut Matcher,
+    corpus: &Corpus,
+    field: &QueryField,
+    list: &mut ResultList,
+    shown: &mut Vec<ItemId>,
+    installed: &[App],
+    store: Option<&Store>,
+) -> String {
+    let query = field.query();
+    let now = now_seconds();
+    let usage = history(store, &query);
+    let alias = alias_target(store, &query);
+
+    let results = matcher.search(corpus, &query, &usage, now, alias.as_ref());
+
+    shown.clear();
+    let mut rows = Vec::with_capacity(VISIBLE_ROWS);
+    for result in results.iter().take(VISIBLE_ROWS) {
+        let ItemId::App(bundle_id) = &result.item_id else {
+            continue;
+        };
+        let Some(app) = installed.iter().find(|a| &a.bundle_id == bundle_id) else {
+            continue;
+        };
+        rows.push(Row {
+            title: app.name.clone(),
+            subtitle: Some(app.bundle_id.clone()),
+            highlights: result.indices.clone(),
+            icon_path: Some(app.path.to_string_lossy().into_owned()),
+        });
+        shown.push(result.item_id.clone());
+    }
+
+    if rows.is_empty() {
+        let message = if query.is_empty() {
+            "Type to search applications"
+        } else {
+            "No matches"
+        };
+        list.set_message(message);
+    } else {
+        list.set_rows(&rows);
+    }
+
+    query
+}
+
+fn activate(
+    list: &ResultList,
+    shown: &[ItemId],
+    installed: &[App],
+    field: &QueryField,
+    store: &mut Option<Store>,
+) {
+    let Some(index) = list.selected() else { return };
+    let Some(ItemId::App(bundle_id)) = shown.get(index) else {
+        return;
+    };
+    let Some(app) = installed.iter().find(|a| &a.bundle_id == bundle_id) else {
+        return;
+    };
+
+    if let Err(error) = apps::launch(app) {
+        eprintln!("kestrel: {error}");
+        return;
+    }
+
+    // Recording the choice is what makes the next search rank it first. A
+    // failure here costs ranking quality, never the launch that just happened.
+    if let Some(store) = store.as_mut()
+        && let Err(error) = store.record_selection(bundle_id, &field.query(), now_seconds())
+    {
+        eprintln!("kestrel: could not record selection: {error}");
+    }
+}
+
+fn history(store: Option<&Store>, query: &str) -> UsageHistory {
+    let mut history = UsageHistory::new();
+    let Some(store) = store else { return history };
+
+    for key in std::iter::once("").chain((!query.is_empty()).then_some(query)) {
+        let Ok(records) = store.usage_for_query(key) else {
+            continue;
+        };
+        let bucket: HashMap<ItemId, UsageRecord> = records
+            .into_iter()
+            .map(|record| {
+                (
+                    ItemId::App(record.item_id),
+                    UsageRecord {
+                        score: narrow(record.score),
+                        last_used_at: record.last_used_at,
+                    },
+                )
+            })
+            .collect();
+        history.insert(key.to_owned(), bucket);
+    }
+    history
+}
+
+fn alias_target(store: Option<&Store>, query: &str) -> Option<ItemId> {
+    if query.is_empty() {
+        return None;
+    }
+    store
+        .as_ref()?
+        .resolve_alias(query)
+        .ok()
+        .flatten()
+        .map(ItemId::App)
+}
+
+/// The store keeps scores as f64 and the ranker takes f32. Scores are small
+/// decayed counts, so the narrowing loses nothing a ranking can perceive; the
+/// clamp is what stops a corrupted row from producing a non-finite score.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "clamped into finite f32 range on the line below; narrowing is the intent"
+)]
+fn narrow(value: f64) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, f64::from(f32::MAX)) as f32
+    } else {
+        0.0
+    }
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }

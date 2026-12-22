@@ -7,5 +7,18 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+# Not a relaxation: the workspace warns on unsafe so it cannot drift into the
+# logic crates. Here it is the job. Each block still carries a SAFETY comment.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[dependencies]
+global-hotkey = "0.11"
+notify = "9"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSImage", "NSGraphics"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSURL", "NSFileManager", "NSDictionary", "NSArray", "NSError", "NSValue"] }

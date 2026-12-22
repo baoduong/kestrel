@@ -5,3 +5,9 @@
 //! reference `objc2` or call into macOS, so every rule in it can be tested
 //! without a window server, a running app, or any granted permission. See
 //! `specs/001-kestrel-launcher/plan.md` for why that boundary exists.
+
+#![forbid(unsafe_code)]
+
+pub mod corpus;
+pub mod matcher;
+pub mod ranking;

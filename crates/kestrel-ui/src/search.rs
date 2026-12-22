@@ -1,0 +1,172 @@
+//! The query field and result list, and the keyboard contract between them.
+//!
+//! The field is a real `NSTextField` rather than a raw `keyDown` handler.
+//! A raw handler is simpler and gives total key control, but it breaks
+//! input-method composition: with Vietnamese Telex, typing `aw` produces `ă`,
+//! so the characters the handler sees are not the characters on screen. The
+//! spec's edge case requires results to update on committed text only, and
+//! only a real field gives that for free.
+//!
+//! Navigation keys never reach the field's own editor. `doCommandBySelector`
+//! intercepts them first, which is how Up, Down, Return and Escape drive the
+//! list while every printable key still goes through the input method.
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSColor, NSControlTextEditingDelegate, NSFont, NSTextField, NSTextFieldDelegate, NSTextView,
+    NSView,
+};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSPoint, NSRect, NSSize, NSString};
+use std::cell::RefCell;
+
+/// What the keyboard asked for, after navigation keys are separated from text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    MoveUp,
+    MoveDown,
+    Activate,
+    Dismiss,
+}
+
+#[derive(Default)]
+pub struct Shared {
+    pub query: RefCell<String>,
+    pub pending: RefCell<Vec<Command>>,
+    pub dirty: RefCell<bool>,
+}
+
+pub struct DelegateState {
+    shared: std::rc::Rc<Shared>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KestrelFieldDelegate"]
+    #[ivars = DelegateState]
+    struct FieldDelegate;
+
+    unsafe impl NSObjectProtocol for FieldDelegate {}
+
+    unsafe impl NSTextFieldDelegate for FieldDelegate {
+        #[unsafe(method(controlTextDidChange:))]
+        fn text_did_change(&self, notification: &NSNotification) {
+            let Some(object) = notification.object() else {
+                return;
+            };
+            let Some(field) = object.downcast_ref::<NSTextField>() else {
+                return;
+            };
+            let text = field.stringValue().to_string();
+
+            let state = self.ivars();
+            *state.shared.query.borrow_mut() = text;
+            *state.shared.dirty.borrow_mut() = true;
+        }
+    }
+
+    unsafe impl NSControlTextEditingDelegate for FieldDelegate {
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn do_command(&self, _control: &AnyObject, _editor: &NSTextView, selector: Sel) -> bool {
+            let command = if selector == sel!(moveUp:) {
+                Some(Command::MoveUp)
+            } else if selector == sel!(moveDown:) {
+                Some(Command::MoveDown)
+            } else if selector == sel!(insertNewline:) {
+                Some(Command::Activate)
+            } else if selector == sel!(cancelOperation:) {
+                Some(Command::Dismiss)
+            } else {
+                None
+            };
+
+            // Returning true tells AppKit the command was handled, which stops
+            // the field editor from also acting on it — otherwise Up and Down
+            // would move the caret while they move the selection.
+            match command {
+                Some(c) => {
+                    self.ivars().shared.pending.borrow_mut().push(c);
+                    true
+                }
+                None => false,
+            }
+        }
+    }
+);
+
+pub struct QueryField {
+    field: Retained<NSTextField>,
+    #[allow(
+        dead_code,
+        reason = "AppKit holds delegates weakly; this keeps ours alive"
+    )]
+    delegate: Retained<FieldDelegate>,
+    shared: std::rc::Rc<Shared>,
+}
+
+impl QueryField {
+    #[must_use]
+    pub fn new(mtm: MainThreadMarker, width: f64) -> Self {
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, 52.0));
+        let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), frame);
+
+        {
+            field.setBezeled(false);
+            field.setDrawsBackground(false);
+            field.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
+            field.setFont(Some(&NSFont::systemFontOfSize(28.0)));
+            field.setTextColor(Some(&NSColor::labelColor()));
+            field.setPlaceholderString(Some(&NSString::from_str("Search")));
+        }
+
+        let shared = std::rc::Rc::new(Shared::default());
+        let delegate = FieldDelegate::alloc(mtm).set_ivars(DelegateState {
+            shared: shared.clone(),
+        });
+        let delegate: Retained<FieldDelegate> = unsafe { msg_send![super(delegate), init] };
+
+        unsafe {
+            let as_protocol: &objc2::runtime::AnyObject = &delegate;
+            let _: () = msg_send![&*field, setDelegate: as_protocol];
+        }
+
+        Self {
+            field,
+            delegate,
+            shared,
+        }
+    }
+
+    #[must_use]
+    pub fn view(&self) -> &NSView {
+        &self.field
+    }
+
+    /// The committed query text. Composition in progress is not included,
+    /// which is what keeps Telex and other input methods working.
+    #[must_use]
+    pub fn query(&self) -> String {
+        self.shared.query.borrow().clone()
+    }
+
+    /// Whether the query changed since the last call, clearing the flag.
+    #[must_use]
+    pub fn take_dirty(&self) -> bool {
+        let mut dirty = self.shared.dirty.borrow_mut();
+        std::mem::replace(&mut dirty, false)
+    }
+
+    /// Navigation keys pressed since the last call, in order.
+    #[must_use]
+    pub fn take_commands(&self) -> Vec<Command> {
+        std::mem::take(&mut *self.shared.pending.borrow_mut())
+    }
+
+    pub fn clear(&self) {
+        self.field.setStringValue(&NSString::from_str(""));
+        self.shared.query.borrow_mut().clear();
+        *self.shared.dirty.borrow_mut() = true;
+    }
+}

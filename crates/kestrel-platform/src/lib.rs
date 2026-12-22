@@ -2,3 +2,9 @@
 //!
 //! Along with `kestrel-ui`, this is one of only two crates permitted to use
 //! `unsafe` or touch `objc2`.
+
+pub mod hotkey;
+
+pub mod apps;
+
+pub mod watch;

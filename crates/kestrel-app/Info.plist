@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Kestrel</string>
+	<key>CFBundleDisplayName</key>
+	<string>Kestrel</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.baoduong.kestrel</string>
+	<key>CFBundleExecutable</key>
+	<string>Kestrel</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+
+	<!-- Overwritten from Cargo.toml by scripts/bundle.sh so the two cannot drift. -->
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.1.0</string>
+
+	<!-- The whole product premise: a background agent with no Dock icon and no
+	     menu bar presence, visible only when the hotkey summons its panel (FR-001). -->
+	<key>LSUIElement</key>
+	<true/>
+
+	<!-- Current macOS release and the two preceding majors, per spec Assumptions. -->
+	<key>LSMinimumSystemVersion</key>
+	<string>25.0</string>
+
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
+</dict>
+</plist>

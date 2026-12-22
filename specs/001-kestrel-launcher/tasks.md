@@ -41,9 +41,9 @@ stories are built is a rewrite, not a refactor.
 - [X] T007 [P] **SPIKE S-03**: in `crates/kestrel-bench/benches/matcher.rs`, benchmark `nucleo-matcher` over a synthetic 500-item corpus with `criterion`, confirming the sub-millisecond estimate in D-10
 - [X] T008 [P] **SPIKE S-05**: in `crates/kestrel-bench/src/bin/spike_rlimit.rs`, verify `RLIMIT_AS` non-enforcement on macOS and confirm `proc_pid_rusage` / `ri_phys_footprint` is readable for a spawned child, settling D-16 and plan Complexity Tracking C-01
 - [X] T009 Record S-03 and S-05 outcomes in `specs/001-kestrel-launcher/research.md`; if S-05 shows a hard memory limit IS available, remove C-01 from plan.md and leave Constitution Principle VI unamended
-- [ ] T010 Create `crates/kestrel-app/Info.plist` with `LSUIElement` set so the app runs as a background agent with no Dock icon (FR-001)
-- [ ] T011 Add a bundle-assembly step in `scripts/bundle.sh` producing `target/release/Kestrel.app` from the built binary and Info.plist
-- [ ] T012 Add `scripts/sign.sh` applying a **stable local code-signing identity** to the bundle — Accessibility and Keychain grants are bound to signature plus path (research.md R-06), so an unsigned rebuild silently loses both
+- [X] T010 Create `crates/kestrel-app/Info.plist` with `LSUIElement` set so the app runs as a background agent with no Dock icon (FR-001)
+- [X] T011 Add a bundle-assembly step in `scripts/bundle.sh` producing `target/release/Kestrel.app` from the built binary and Info.plist
+- [X] T012 Add `scripts/sign.sh` applying a **stable local code-signing identity** to the bundle — Accessibility and Keychain grants are bound to signature plus path (research.md R-06), so an unsigned rebuild silently loses both
 
 **Checkpoint**: `./scripts/check.sh` passes, `./scripts/bundle.sh && ./scripts/sign.sh` produces a signed agent bundle that launches with no window and no Dock icon.
 
@@ -58,12 +58,12 @@ stories are built is a rewrite, not a refactor.
 - [ ] T013 Define the `SearchableItem` struct and `ItemId` enum in `crates/kestrel-core/src/corpus.rs` per data-model.md's SearchableItem entity, with variants `App`, `Command`, `Snippet`, `Quicklink`, `File`, `Extension`
 - [ ] T014 [P] Define `MatchResult` and the `MatchTier` ordering (`Exact` > `Alias` > `Prefix` > `WordBoundary` > `Scattered`) in `crates/kestrel-core/src/matcher.rs` per data-model.md's MatchResult entity
 - [ ] T015 [P] Define `Action`, `ItemSource` and `IconRef` in `crates/kestrel-core/src/corpus.rs`
-- [ ] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
-- [ ] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
-- [ ] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
+- [X] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
+- [X] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
+- [X] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
 - [ ] T019 Define the `Platform` traits in `crates/kestrel-platform/src/lib.rs` — one per subsystem (hotkey, apps, clipboard, windows, insertion, spotlight, keychain, permissions) — so integration tests can substitute fakes
 - [ ] T020 [P] Implement TCC permission-state polling in `crates/kestrel-platform/src/permissions.rs`; macOS sends no grant notification, so grants are polled, and each permission maps to the specific features it gates (FR-058)
-- [ ] T021 Implement the `NSApplication` bootstrap with accessory activation policy in `crates/kestrel-app/src/main.rs`, establishing the single AppKit main thread that Carbon hotkeys, `NSWorkspace` notifications and event taps all require
+- [X] T021 Implement the `NSApplication` bootstrap with accessory activation policy in `crates/kestrel-app/src/main.rs`, establishing the single AppKit main thread that Carbon hotkeys, `NSWorkspace` notifications and event taps all require
 - [ ] T022 Implement channel-based wiring between the AppKit main thread and Rust workers in `crates/kestrel-app/src/bus.rs`, so no subsystem blocks the interaction path (Principle II)
 - [ ] T023 [P] Configure structured logging to a size-bounded rotating file under `~/Library/Logs/Kestrel/` in `crates/kestrel-app/src/logging.rs`, readable with standard macOS tools (FR-065); secrets must never reach a log line (data-model.md `ExtensionPreference.value` secret rule), nor may snippet bodies or clipboard contents
 - [ ] T023a [P] Implement log rotation and total-size bounding in `crates/kestrel-app/src/logging.rs` so the log cannot grow without limit on a machine left running for months (FR-065)
@@ -80,48 +80,48 @@ stories are built is a rewrite, not a refactor.
 
 ### UI
 
-- [ ] T024 [US1] Implement the borderless non-activating `NSPanel` in `crates/kestrel-ui/src/panel.rs`, created once at launch and kept hidden; set `NSWindowCollectionBehavior::CanJoinAllSpaces | FullScreenAuxiliary` so it appears over full-screen spaces (FR-002)
-- [ ] T025 [US1] Subclass the panel via `define_class!` to override `canBecomeKeyWindow` in `crates/kestrel-ui/src/panel.rs`, required for a borderless panel to take focus
-- [ ] T026 [P] [US1] Implement the `NSVisualEffectView` background with system-appearance following in `crates/kestrel-ui/src/effect.rs`
-- [ ] T027 [US1] Implement the query `NSTextField` and its delegate in `crates/kestrel-ui/src/query_field.rs`, emitting committed text only — in-progress input-method composition must not trigger a search (spec edge case)
-- [ ] T028 [US1] Implement the result `NSTableView` and data source in `crates/kestrel-ui/src/result_list.rs` with arrow-key navigation and Return activation (FR-006, FR-007)
-- [ ] T029 [US1] Implement matched-character highlighting in `crates/kestrel-ui/src/result_list.rs` using the indices from `MatchResult.indices`
-- [ ] T030 [US1] Implement show/hide in `crates/kestrel-ui/src/panel.rs`: `orderFrontRegardless` + `makeKeyWindow` on summon; dismiss on Escape, on focus loss, and after an action; restore focus to the previously frontmost application (FR-004)
-- [ ] T031 [US1] Implement the empty state in `crates/kestrel-ui/src/result_list.rs` offering fallback actions rather than a blank list (FR-008)
+- [X] T024 [US1] Implement the borderless non-activating `NSPanel` in `crates/kestrel-ui/src/panel.rs`, created once at launch and kept hidden; set `NSWindowCollectionBehavior::CanJoinAllSpaces | FullScreenAuxiliary` so it appears over full-screen spaces (FR-002)
+- [X] T025 [US1] Subclass the panel via `define_class!` to override `canBecomeKeyWindow` in `crates/kestrel-ui/src/panel.rs`, required for a borderless panel to take focus
+- [X] T026 [P] [US1] Implement the `NSVisualEffectView` background with system-appearance following in `crates/kestrel-ui/src/effect.rs`
+- [X] T027 [US1] Implement the query `NSTextField` and its delegate in `crates/kestrel-ui/src/query_field.rs`, emitting committed text only — in-progress input-method composition must not trigger a search (spec edge case)
+- [X] T028 [US1] Implement the result `NSTableView` and data source in `crates/kestrel-ui/src/result_list.rs` with arrow-key navigation and Return activation (FR-006, FR-007)
+- [X] T029 [US1] Implement matched-character highlighting in `crates/kestrel-ui/src/result_list.rs` using the indices from `MatchResult.indices`
+- [X] T030 [US1] Implement show/hide in `crates/kestrel-ui/src/panel.rs`: `orderFrontRegardless` + `makeKeyWindow` on summon; dismiss on Escape, on focus loss, and after an action; restore focus to the previously frontmost application (FR-004)
+- [X] T031 [US1] Implement the empty state in `crates/kestrel-ui/src/result_list.rs` offering fallback actions rather than a blank list (FR-008)
 
 ### Platform
 
-- [ ] T032 [P] [US1] Implement global hotkey registration in `crates/kestrel-platform/src/hotkey.rs` using `global-hotkey` over Carbon `RegisterEventHotKey` per research.md D-03 — **no permission required**, and it consumes the combination
-- [ ] T033 [US1] Enforce the ⌘-or-⌃ requirement and conflict detection in `crates/kestrel-platform/src/hotkey.rs`, citing data-model.md `HotkeyBinding.modifiers`; a registration that loses to the system or another app surfaces the specific failed binding rather than failing silently
-- [ ] T034 [US1] Implement toggle-on-repeat-press in `crates/kestrel-platform/src/hotkey.rs` — pressing the hotkey while the panel is open closes it (spec edge case)
-- [ ] T035 [P] [US1] Implement application-bundle discovery in `crates/kestrel-platform/src/apps.rs` scanning `/Applications`, `/Applications/Utilities`, `/System/Applications`(+`/Utilities`), `/System/Library/CoreServices`, `~/Applications` and `/System/Cryptexes/App/…` per research.md D-09
-- [ ] T036 [US1] Read bundle names from `Info.plist` via `NSBundle` with localized names from `NSFileManager.displayNameAtPath` in `crates/kestrel-platform/src/apps.rs`
-- [ ] T037 [US1] Implement FSEvents watching via `notify` in `crates/kestrel-platform/src/apps.rs`, debounced because installers write bundles incrementally, so installs/moves/deletes are reflected without a restart (FR-012)
-- [ ] T038 [P] [US1] Implement icon loading and disk caching via `NSWorkspace.iconForFile` in `crates/kestrel-platform/src/apps.rs`
-- [ ] T039 [P] [US1] Implement application launching via `NSWorkspace.openApplicationAtURL` in `crates/kestrel-platform/src/apps.rs`
+- [X] T032 [P] [US1] Implement global hotkey registration in `crates/kestrel-platform/src/hotkey.rs` using `global-hotkey` over Carbon `RegisterEventHotKey` per research.md D-03 — **no permission required**, and it consumes the combination
+- [X] T033 [US1] Enforce the ⌘-or-⌃ requirement and conflict detection in `crates/kestrel-platform/src/hotkey.rs`, citing data-model.md `HotkeyBinding.modifiers`; a registration that loses to the system or another app surfaces the specific failed binding rather than failing silently
+- [X] T034 [US1] Implement toggle-on-repeat-press in `crates/kestrel-platform/src/hotkey.rs` — pressing the hotkey while the panel is open closes it (spec edge case)
+- [X] T035 [P] [US1] Implement application-bundle discovery in `crates/kestrel-platform/src/apps.rs` scanning `/Applications`, `/Applications/Utilities`, `/System/Applications`(+`/Utilities`), `/System/Library/CoreServices`, `~/Applications` and `/System/Cryptexes/App/…` per research.md D-09
+- [X] T036 [US1] Read bundle names from `Info.plist` via `NSBundle` with localized names from `NSFileManager.displayNameAtPath` in `crates/kestrel-platform/src/apps.rs`
+- [X] T037 [US1] Implement FSEvents watching via `notify` in `crates/kestrel-platform/src/apps.rs`, debounced because installers write bundles incrementally, so installs/moves/deletes are reflected without a restart (FR-012)
+- [X] T038 [P] [US1] Implement icon loading and disk caching via `NSWorkspace.iconForFile` in `crates/kestrel-platform/src/apps.rs`
+- [X] T039 [P] [US1] Implement application launching via `NSWorkspace.openApplicationAtURL` in `crates/kestrel-platform/src/apps.rs`
 
 ### Core logic
 
-- [ ] T040 [US1] Implement the `nucleo-matcher` wrapper in `crates/kestrel-core/src/matcher.rs` running synchronously over the whole corpus per keystroke, using the matcher directly rather than the threaded `nucleo` wrapper (research.md D-10)
-- [ ] T041 [US1] Implement tier classification in `crates/kestrel-core/src/matcher.rs` assigning `MatchTier` before any score comparison, so a heavily-used weak match can never displace an exact match
-- [ ] T042 [US1] Implement the frecency score in `crates/kestrel-core/src/ranking.rs` using lazy exponential decay with a 7-day half-life per research.md D-11, citing data-model.md `UsageRecord.score` and `UsageRecord.last_used_at`
-- [ ] T043 [US1] Implement the per-query override lookup in `crates/kestrel-core/src/ranking.rs`, citing data-model.md `UsageRecord.query` — the `''` row is global frecency and a non-empty row pins the learned result for that exact query
-- [ ] T044 [US1] Implement final ordering in `crates/kestrel-core/src/ranking.rs`: tier, then final score descending, then title ascending as a stable tie-break
-- [ ] T045 [US1] Guarantee the displayed list always corresponds to the final query in `crates/kestrel-app/src/bus.rs` — a fast typist must never see results for a stale prefix (spec edge case)
+- [X] T040 [US1] Implement the `nucleo-matcher` wrapper in `crates/kestrel-core/src/matcher.rs` running synchronously over the whole corpus per keystroke, using the matcher directly rather than the threaded `nucleo` wrapper (research.md D-10)
+- [X] T041 [US1] Implement tier classification in `crates/kestrel-core/src/matcher.rs` assigning `MatchTier` before any score comparison, so a heavily-used weak match can never displace an exact match
+- [X] T042 [US1] Implement the frecency score in `crates/kestrel-core/src/ranking.rs` using lazy exponential decay with a 7-day half-life per research.md D-11, citing data-model.md `UsageRecord.score` and `UsageRecord.last_used_at`
+- [X] T043 [US1] Implement the per-query override lookup in `crates/kestrel-core/src/ranking.rs`, citing data-model.md `UsageRecord.query` — the `''` row is global frecency and a non-empty row pins the learned result for that exact query
+- [X] T044 [US1] Implement final ordering in `crates/kestrel-core/src/ranking.rs`: tier, then final score descending, then title ascending as a stable tie-break
+- [X] T045 [US1] Guarantee the displayed list always corresponds to the final query in `crates/kestrel-app/src/bus.rs` — a fast typist must never see results for a stale prefix (spec edge case)
 
 ### Storage
 
-- [ ] T046 [P] [US1] Implement the `usage` table in `crates/kestrel-store/src/usage.rs` citing data-model.md `UsageRecord.item_id`, `UsageRecord.query`, `UsageRecord.score` and `UsageRecord.last_used_at`, with primary key `(item_id, query)` and an index on `query`
-- [ ] T047 [US1] Implement the two-record write on selection in `crates/kestrel-store/src/usage.rs` — one global row and one per-query row — plus pruning of rows below the score floor inside the same transaction, so the table is bounded without a scheduled job
-- [ ] T048 [P] [US1] Implement the `aliases` table in `crates/kestrel-store/src/aliases.rs` citing data-model.md `Alias.alias` (case-folded, non-empty, no surrounding whitespace, unique) and `Alias.item_id`
-- [ ] T049 [US1] Wire an alias hit to force `MatchTier::Alias` in `crates/kestrel-core/src/ranking.rs` (FR-011)
+- [X] T046 [P] [US1] Implement the `usage` table in `crates/kestrel-store/src/usage.rs` citing data-model.md `UsageRecord.item_id`, `UsageRecord.query`, `UsageRecord.score` and `UsageRecord.last_used_at`, with primary key `(item_id, query)` and an index on `query`
+- [X] T047 [US1] Implement the two-record write on selection in `crates/kestrel-store/src/usage.rs` — one global row and one per-query row — plus pruning of rows below the score floor inside the same transaction, so the table is bounded without a scheduled job
+- [X] T048 [P] [US1] Implement the `aliases` table in `crates/kestrel-store/src/aliases.rs` citing data-model.md `Alias.alias` (case-folded, non-empty, no surrounding whitespace, unique) and `Alias.item_id`
+- [X] T049 [US1] Wire an alias hit to force `MatchTier::Alias` in `crates/kestrel-core/src/ranking.rs` (FR-011)
 
 ### Preferences and integration
 
-- [ ] T050 [P] [US1] Implement folder and application exclusion filtering in `crates/kestrel-core/src/corpus.rs` (FR-014)
-- [ ] T051 [P] [US1] Implement the clear-query-on-summon preference in `crates/kestrel-ui/src/panel.rs`, defaulting to clear (FR-005)
-- [ ] T052 [US1] Wire hotkey → panel → query → matcher → ranker → table in `crates/kestrel-app/src/main.rs`
-- [ ] T053 [US1] Add a latency assertion test in `crates/kestrel-bench/benches/interaction.rs` failing the build if SC-001 or SC-002 regress, making Principle II's "a regression is a defect" enforceable rather than aspirational
+- [X] T050 [P] [US1] Implement folder and application exclusion filtering in `crates/kestrel-core/src/corpus.rs` (FR-014)
+- [X] T051 [P] [US1] Implement the clear-query-on-summon preference in `crates/kestrel-ui/src/panel.rs`, defaulting to clear (FR-005)
+- [X] T052 [US1] Wire hotkey → panel → query → matcher → ranker → table in `crates/kestrel-app/src/main.rs`
+- [X] T053 [US1] Add a latency assertion test in `crates/kestrel-bench/benches/interaction.rs` failing the build if SC-001 or SC-002 regress, making Principle II's "a regression is a defect" enforceable rather than aspirational
 
 **Checkpoint**: US1 is independently usable. This is the MVP — it replaces the owner's launcher for the single most frequent daily action, with no permissions granted.
 
