@@ -391,6 +391,9 @@ stories are built is a rewrite, not a refactor.
     `corrupted_file_is_preserved_and_replaced_*`. Do NOT run 3e's shell commands by hand: they
     append garbage to the real database. The rest of the suite needs a GUI session.
 - [ ] T147 Begin the 14-day trial per quickstart.md "The 14-day trial" (SC-013), logging every fallback to the previous launcher in specs/001-kestrel-launcher/trial-log.md — a fallback is the most valuable bug report this project can produce
+  - **Begun 2026-12-22.** Kestrel is signed, installed at /Applications, permissions granted,
+    and Control-Space summoned it on first launch. The log lives in `trial-log.md`; it is done
+    on 2027-01-05 when the verdict is written, not before.
   - Fourteen days of real use. Starts when the owner decides to, not when the code is ready.
 
 ---
