@@ -1,0 +1,14 @@
+# macOS — the repo lives on an external volume, which is where these breed
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Coding-agent session scratch state. Per-run, rewritten constantly,
+# and meaningless to anyone else.
+.omo/
+
+# Editor local state
+.vscode/
+.idea/
+*.swp
