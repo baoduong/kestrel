@@ -188,6 +188,11 @@ stories are built is a rewrite, not a refactor.
 - [X] T079 [US3] Implement the global expansion disable and per-application exclusion list in `crates/kestrel-store/src/preferences.rs` (FR-032), **shipping the list pre-populated** with applications that implement their own text input, so a user who never opens preferences is never exposed to mis-typed text by default
 - [X] T080 [US3] Implement detection of whether the focused field uses the system's standard text input in `crates/kestrel-platform/src/insertion.rs`, and skip expansion when it does not (FR-029); this is what makes the narrowed guarantee enforceable rather than advisory
 - [ ] T080a [US3] **SPIKE S-04 (reduced)**: run expansion against a system-standard text field, a terminal, a password field and a **Vietnamese Telex input session**; record results in `specs/001-kestrel-launcher/research.md` under R-04. Applications outside the FR-029 guarantee are no longer in scope for this spike
+  - **Runnable now.** Measured 2026-12-22: Accessibility and Input Monitoring are both
+    granted on the development machine. Run `cargo run --release -p kestrel-bench --bin
+    probe_expansion`, then within the 20-second window focus each field in turn and type,
+    including `kestrelprobe` to watch a keyword complete. A non-zero key-event count also
+    settles whether the tap actually receives events, which creating it does not prove.
 
 **Checkpoint**: US1-US3 independently usable. Accessibility and Input Monitoring now matter, but denying them must leave US1 and US2 fully working.
 
@@ -211,6 +216,8 @@ stories are built is a rewrite, not a refactor.
 - [X] T090 [US4] Handle `kAXErrorCannotComplete` and full-screen windows in `crates/kestrel-platform/src/windows.rs`, reporting non-intrusively and modifying **no other window** as a side effect (FR-038)
 - [X] T091 [US4] Handle display connect/disconnect/rearrange in `crates/kestrel-platform/src/windows.rs` by using the current configuration on the next command (spec edge case)
 - [X] T092 [US4] Add the layout-accuracy harness in `crates/kestrel-bench/src/bin/layout_accuracy.rs` asserting within-1-point placement across the owner's 20 most-used applications (SC-011)
+  - **Harness added**: `cargo run -p kestrel-bench --bin layout_accuracy`. It moves real
+    windows and puts them back, so run it when the applications you care about are open.
 
 **Checkpoint**: US1-US4 independently usable.
 
@@ -304,6 +311,10 @@ stories are built is a rewrite, not a refactor.
 - [X] T137 Design the Spotlight-disabled empty state in `crates/kestrel-ui/src/result_list.rs`; the index can be disabled per volume, so this must be designed rather than assumed away (research.md D-07)
 - [X] T138 Implement single-instance enforcement in `crates/kestrel-app/src/main.rs` — a second launch surfaces the first and exits rather than competing for the hotkey and the database (spec edge case)
 - [ ] T139 Verify the hotkey survives sleep/wake cycles in `crates/kestrel-app/src/main.rs` (spec edge case)
+  - **Harness added 2026-12-22**: `cargo run --release -p kestrel-bench --bin probe_hotkey`.
+    It registers the real binding and timestamps every press. Press the key, sleep the machine,
+    wake it, press again. A press recorded after the wake is the evidence; presses before the
+    first sleep only show the binding works at all.
 - [X] T140 [P] Implement user-consented update checking in `crates/kestrel-app/src/update.rs` with no auto-update path that bypasses consent (FR-060)
 - [X] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
 - [X] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
