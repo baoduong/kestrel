@@ -66,3 +66,64 @@ pub(super) fn index_status(success: bool, report: &[u8]) -> Result<(), SearchErr
         _ => Err(SearchError::IndexStatusUnknown),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Exactly what `mdutil -s /` prints on macOS: a header line naming the
+    /// volume, then a tab-indented status line with a trailing space.
+    /// Captured from the real tool rather than written from memory, because
+    /// the indentation and that trailing space are what the parser has to
+    /// survive.
+    const REAL_ENABLED: &[u8] = b"/:\n\tIndexing enabled. \n";
+
+    #[test]
+    fn the_real_mdutil_output_is_read_as_an_enabled_index() {
+        assert!(index_status(true, REAL_ENABLED).is_ok());
+    }
+
+    #[test]
+    fn a_disabled_index_is_told_apart_from_an_unreadable_one() {
+        // These are different situations for the owner: one is a setting they
+        // chose, the other is Kestrel not knowing. Collapsing them would send
+        // someone to the wrong remedy.
+        for report in [
+            &b"/:\n\tIndexing disabled. \n"[..],
+            &b"/:\n\tIndexing and searching disabled. \n"[..],
+            &b"/:\n\tSpotlight server is disabled. \n"[..],
+        ] {
+            assert_eq!(
+                index_status(true, report),
+                Err(SearchError::IndexUnavailable)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unrecognised_report_is_unknown_rather_than_assumed_working() {
+        for report in [&b""[..], &b"/:\n"[..], &b"something else entirely\n"[..]] {
+            assert_eq!(
+                index_status(true, report),
+                Err(SearchError::IndexStatusUnknown)
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_invocation_is_never_read_as_enabled() {
+        // mdutil can print the enabled line and still exit non-zero; trusting
+        // the text alone would report a working index on a failed probe.
+        assert_eq!(
+            index_status(false, REAL_ENABLED),
+            Err(SearchError::IndexStatusUnknown)
+        );
+    }
+
+    #[test]
+    fn only_the_final_line_decides() {
+        // A volume name can contain anything, including the word "disabled".
+        let report = b"/Volumes/Indexing disabled:\n\tIndexing enabled. \n";
+        assert!(index_status(true, report).is_ok());
+    }
+}
