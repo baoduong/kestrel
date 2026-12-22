@@ -82,6 +82,17 @@ fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFT
     Some(unsafe { CFRetained::from_raw(NonNull::new(value.cast_mut())?) })
 }
 
+/// Bundle identifier of the application the owner is working in.
+///
+/// Used to decide whether expansion is declined here. A process without one,
+/// such as a bare executable, simply has no entry on the exclusion list.
+#[must_use]
+pub fn frontmost_bundle_id() -> Option<String> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let app = workspace.frontmostApplication()?;
+    Some(app.bundleIdentifier()?.to_string())
+}
+
 fn frontmost_pid() -> Option<libc::pid_t> {
     let workspace = NSWorkspace::sharedWorkspace();
     let app = workspace.frontmostApplication()?;

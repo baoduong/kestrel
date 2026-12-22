@@ -13,17 +13,38 @@ use crate::focus::{self, FieldKind};
 use crate::insertion;
 use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
 use objc2_core_graphics::{
-    CGEvent, CGEventMask, CGEventTapCallBack, CGEventTapLocation, CGEventTapOptions,
-    CGEventTapPlacement, CGEventType,
+    CGEvent, CGEventField, CGEventMask, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
+    CGEventTapProxy, CGEventType,
 };
 use std::cell::RefCell;
+use std::ffi::c_void;
+use std::ptr::NonNull;
 
 /// Longest keyword worth remembering. Keywords are short by design; a buffer
 /// larger than this only delays recognising that no keyword is being typed.
 const BUFFER_LIMIT: usize = 32;
 
+/// Keys that move the caret, so whatever was typed before them no longer
+/// describes what sits to its left.
+const NAVIGATION_KEYS: &[i64] = &[
+    123, 124, 125, 126, // arrows
+    115, 119, 116, 121, // home, end, page up, page down
+    36, 48, 53, // return, tab, escape
+];
+const BACKSPACE_KEY: i64 = 51;
+
 thread_local! {
     static BUFFER: RefCell<String> = const { RefCell::new(String::new()) };
+    static KEYWORDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static PENDING: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Replaces the keywords the tap watches for.
+///
+/// Called whenever snippets reload, so a keyword added in one window is live
+/// in the next keystroke without restarting the tap.
+pub fn set_keywords(keywords: Vec<String>) {
+    KEYWORDS.with(|slot| *slot.borrow_mut() = keywords);
 }
 
 /// What a keystroke means for expansion.
@@ -81,6 +102,63 @@ pub fn observe_char(c: char, keywords: &[String]) -> Observed {
 /// longer describes.
 pub fn reset() {
     BUFFER.with(|buffer| buffer.borrow_mut().clear());
+}
+
+/// Drops the last character, mirroring what a backspace did to the field.
+fn pop() {
+    BUFFER.with(|buffer| {
+        buffer.borrow_mut().pop();
+    });
+}
+
+/// The keyword the tap saw complete, if any, clearing it as it is taken.
+#[must_use]
+pub fn take_pending() -> Option<String> {
+    PENDING.with(|slot| slot.borrow_mut().take())
+}
+
+/// Watches keystrokes and records a completed keyword for the run loop.
+///
+/// Deliberately does almost nothing: macOS disables a tap whose callback is
+/// slow, and the checks that decide whether expansion may run involve
+/// Accessibility round-trips measured in milliseconds. Those happen in
+/// [`drain`] instead, on the run loop, and only when a keyword actually
+/// completed.
+unsafe extern "C-unwind" fn on_event(
+    _proxy: CGEventTapProxy,
+    kind: CGEventType,
+    event: NonNull<CGEvent>,
+    _user_info: *mut c_void,
+) -> *mut CGEvent {
+    // SAFETY: the tap hands us a live event for the duration of this call.
+    let event_ref = unsafe { event.as_ref() };
+
+    match kind {
+        CGEventType::LeftMouseDown | CGEventType::RightMouseDown => reset(),
+        CGEventType::KeyDown => {
+            if is_command_chord(event_ref) {
+                reset();
+            } else {
+                let code = CGEvent::integer_value_field(
+                    Some(event_ref),
+                    CGEventField::KeyboardEventKeycode,
+                );
+                if code == BACKSPACE_KEY {
+                    pop();
+                } else if NAVIGATION_KEYS.contains(&code) {
+                    reset();
+                } else if let Some(c) = char_from_event(event_ref) {
+                    let keywords = KEYWORDS.with(|slot| slot.borrow().clone());
+                    if let Observed::Keyword(keyword) = observe_char(c, &keywords) {
+                        PENDING.with(|slot| *slot.borrow_mut() = Some(keyword));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    event.as_ptr()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,8 +233,10 @@ impl Tap {
     /// That needs Input Monitoring rather than Accessibility, and it means a
     /// hung callback cannot wedge the owner's keyboard.
     #[must_use]
-    pub fn start(callback: CGEventTapCallBack) -> Option<Self> {
-        let mask: CGEventMask = 1 << u64::from(CGEventType::KeyDown.0);
+    pub fn start() -> Option<Self> {
+        let mask: CGEventMask = (1 << u64::from(CGEventType::KeyDown.0))
+            | (1 << u64::from(CGEventType::LeftMouseDown.0))
+            | (1 << u64::from(CGEventType::RightMouseDown.0));
 
         // SAFETY: the callback has the signature the tap requires, and the
         // null user-info pointer is what a callback reading only thread-local
@@ -167,7 +247,7 @@ impl Tap {
                 CGEventTapPlacement::HeadInsertEventTap,
                 CGEventTapOptions::ListenOnly,
                 mask,
-                callback,
+                Some(on_event),
                 std::ptr::null_mut(),
             )
         }?;
@@ -191,6 +271,57 @@ impl Tap {
         if !CGEvent::tap_is_enabled(&self.port) {
             CGEvent::tap_enable(&self.port, true);
         }
+    }
+}
+
+/// What one run-loop turn did about expansion.
+#[derive(Debug)]
+pub enum Outcome {
+    /// A keyword completed and its snippet replaced it.
+    Expanded(String),
+    /// A keyword completed but expansion was declined, with the reason. The
+    /// owner is told rather than left wondering why nothing happened (FR-030).
+    Declined { keyword: String, why: Refusal },
+    /// A keyword completed but typing the replacement failed.
+    Failed {
+        keyword: String,
+        error: insertion::InsertError,
+    },
+}
+
+/// Does one turn of expansion work on the run loop.
+///
+/// Everything expensive lives here rather than in the tap callback: the
+/// Accessibility query, the exclusion check and the synthetic typing. It also
+/// re-arms the tap, because macOS switches off a tap it considers slow and
+/// says nothing when it does.
+///
+/// `frontmost` and `resolve` are closures because this runs on every turn of
+/// the run loop and almost always finds nothing: asking the system which
+/// application is in front, and reading snippet bodies, are worth doing only
+/// once a keyword has actually completed.
+pub fn drain(
+    tap: &Tap,
+    enabled: bool,
+    frontmost: impl FnOnce() -> Option<String>,
+    excluded: &[String],
+    resolve: impl FnOnce(&str) -> Option<(String, usize)>,
+) -> Option<Outcome> {
+    tap.reenable_if_disabled();
+
+    let keyword = take_pending()?;
+    if !enabled {
+        return None;
+    }
+
+    if let Err(why) = may_expand(frontmost().as_deref(), excluded) {
+        return Some(Outcome::Declined { keyword, why });
+    }
+
+    let (replacement, caret_from_end) = resolve(&keyword)?;
+    match replace_keyword(&keyword, &replacement, caret_from_end) {
+        Ok(()) => Some(Outcome::Expanded(keyword)),
+        Err(error) => Some(Outcome::Failed { keyword, error }),
     }
 }
 

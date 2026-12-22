@@ -174,11 +174,11 @@ stories are built is a rewrite, not a refactor.
 
 ### Keyword expansion — the unreliable half, built last
 
-- [ ] T074 [US3] Implement the listen-only `CGEventTap` in `crates/kestrel-platform/src/insertion.rs` requiring Input Monitoring, deriving characters with `CGEventKeyboardGetUnicodeString` so keyboard layout is respected
-- [ ] T075 [US3] Implement the rolling typed-character buffer in `crates/kestrel-platform/src/insertion.rs`, reset on mouse click, arrow keys, focus change, application change and ⌘-shortcuts
-- [ ] T076 [US3] Implement backspace-and-replace on keyword match in `crates/kestrel-platform/src/insertion.rs` (FR-029)
-- [ ] T077 [US3] Detect Secure Event Input with `IsSecureEventInputEnabled()` in `crates/kestrel-platform/src/insertion.rs` and degrade **visibly** — a password field must never expand, and the failure must not be silent
-- [ ] T078 [US3] Handle `kCGEventTapDisabledByTimeout` by re-enabling the tap in `crates/kestrel-platform/src/insertion.rs`; the system disables slow taps
+- [X] T074 [US3] Implement the listen-only `CGEventTap` in `crates/kestrel-platform/src/insertion.rs` requiring Input Monitoring, deriving characters with `CGEventKeyboardGetUnicodeString` so keyboard layout is respected
+- [X] T075 [US3] Implement the rolling typed-character buffer in `crates/kestrel-platform/src/insertion.rs`, reset on mouse click, arrow keys, focus change, application change and ⌘-shortcuts
+- [X] T076 [US3] Implement backspace-and-replace on keyword match in `crates/kestrel-platform/src/insertion.rs` (FR-029)
+- [X] T077 [US3] Detect Secure Event Input with `IsSecureEventInputEnabled()` in `crates/kestrel-platform/src/insertion.rs` and degrade **visibly** — a password field must never expand, and the failure must not be silent
+- [X] T078 [US3] Handle `kCGEventTapDisabledByTimeout` by re-enabling the tap in `crates/kestrel-platform/src/insertion.rs`; the system disables slow taps
 - [X] T079 [US3] Implement the global expansion disable and per-application exclusion list in `crates/kestrel-store/src/preferences.rs` (FR-032), **shipping the list pre-populated** with applications that implement their own text input, so a user who never opens preferences is never exposed to mis-typed text by default
 - [X] T080 [US3] Implement detection of whether the focused field uses the system's standard text input in `crates/kestrel-platform/src/insertion.rs`, and skip expansion when it does not (FR-029); this is what makes the narrowed guarantee enforceable rather than advisory
 - [ ] T080a [US3] **SPIKE S-04 (reduced)**: run expansion against a system-standard text field, a terminal, a password field and a **Vietnamese Telex input session**; record results in `specs/001-kestrel-launcher/research.md` under R-04. Applications outside the FR-029 guarantee are no longer in scope for this spike

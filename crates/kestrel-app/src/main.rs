@@ -8,9 +8,10 @@ use kestrel_core::matcher::Matcher;
 use kestrel_core::ranking::{UsageHistory, UsageRecord};
 use kestrel_core::snippets::SnippetContext;
 use kestrel_platform::apps::{self, App};
+use kestrel_platform::expansion::{self, Outcome};
 use kestrel_platform::hotkey::{Binding, Hotkey};
 use kestrel_platform::watch::AppWatcher;
-use kestrel_platform::{clipboard, datetime, insertion};
+use kestrel_platform::{clipboard, datetime, focus, insertion};
 use kestrel_store::Store;
 use kestrel_ui::panel::Panel;
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
@@ -69,6 +70,9 @@ fn main() {
         eprintln!("kestrel: not watching for new applications; restart to pick them up");
     }
 
+    let (tap, expansion_enabled, exclusions) = start_expansion(store.as_ref());
+    expansion::set_keywords(keywords(&catalog.snippets));
+
     let binding = Binding::default();
     let hotkey = match Hotkey::register(binding) {
         Ok(hotkey) => hotkey,
@@ -78,15 +82,7 @@ fn main() {
         }
     };
 
-    let panel = Panel::new(mtm);
-    let field = QueryField::new(mtm, PANEL_WIDTH - 36.0);
-    field
-        .view()
-        .setFrameOrigin(NSPoint::new(18.0, LIST_HEIGHT + 4.0));
-    panel.content_view().addSubview(field.view());
-
-    let mut list = ResultList::new(mtm, PANEL_WIDTH, LIST_HEIGHT);
-    panel.content_view().addSubview(list.view());
+    let (panel, field, mut list) = build_panel(mtm);
 
     let mut matcher = Matcher::default();
     let mut shown: Vec<Hit> = Vec::new();
@@ -101,11 +97,20 @@ fn main() {
     loop {
         runloop::pump_once(mtm, TICK);
 
+        tick_expansion(
+            tap.as_ref(),
+            expansion_enabled,
+            &exclusions,
+            &catalog.snippets,
+            open,
+        );
+
         // Rescan only while the panel is hidden. A directory walk during a
         // summon would land straight on the interaction path that SC-002
         // constrains, and the owner cannot see a corpus change mid-query.
         if !open && watcher.as_ref().is_some_and(AppWatcher::take_stale) {
             catalog.reload(store.as_ref());
+            expansion::set_keywords(keywords(&catalog.snippets));
         }
 
         if hotkey.pressed() {
@@ -426,7 +431,18 @@ fn insert_snippet(id: &str, snippets: &[kestrel_store::Snippet]) {
     let Some(snippet) = snippets.iter().find(|s| s.id == id) else {
         return;
     };
+    let (text, caret_from_end) = resolve_snippet(snippet);
+    if let Err(error) = insertion::insert(&text, caret_from_end) {
+        eprintln!("kestrel: {error}");
+    }
+}
 
+/// Resolves a snippet's placeholders into text and a caret offset counted
+/// from the end, which is what both the panel and keyword expansion need.
+///
+/// The clock and the clipboard are read here because `kestrel-core` resolves
+/// placeholders without touching either.
+fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
     let date = datetime::today();
     let time = datetime::now();
     let clipboard = clipboard::read_text().unwrap_or_default();
@@ -442,10 +458,96 @@ fn insert_snippet(id: &str, snippets: &[kestrel_store::Snippet]) {
         .encode_utf16()
         .count()
         .saturating_sub(resolved.caret_utf16);
+    (resolved.text, caret_from_end)
+}
 
-    if let Err(error) = insertion::insert(&resolved.text, caret_from_end) {
-        eprintln!("kestrel: {error}");
+/// Builds the panel and the query field and result list it contains.
+fn build_panel(mtm: MainThreadMarker) -> (Panel, QueryField, ResultList) {
+    let panel = Panel::new(mtm);
+
+    let field = QueryField::new(mtm, PANEL_WIDTH - 36.0);
+    field
+        .view()
+        .setFrameOrigin(NSPoint::new(18.0, LIST_HEIGHT + 4.0));
+    panel.content_view().addSubview(field.view());
+
+    let list = ResultList::new(mtm, PANEL_WIDTH, LIST_HEIGHT);
+    panel.content_view().addSubview(list.view());
+
+    (panel, field, list)
+}
+
+/// Starts the keyword tap and reads the settings that govern it.
+///
+/// Returns no tap when Input Monitoring is refused, which costs this one
+/// feature and leaves the launcher working (Principle V). Settings are read
+/// once here rather than per keystroke; without a readable store the shipped
+/// exclusions still apply, so a broken database cannot turn expansion loose
+/// on applications it should decline.
+fn start_expansion(store: Option<&Store>) -> (Option<expansion::Tap>, bool, Vec<String>) {
+    let tap = expansion::Tap::start();
+    if tap.is_none() {
+        eprintln!("kestrel: keyword expansion is off; grant Input Monitoring to enable it");
     }
+    let enabled = store.is_some_and(|store| store.expansion_enabled().unwrap_or(true));
+    let exclusions = store
+        .and_then(|store| store.expansion_exclusions().ok())
+        .unwrap_or_else(|| {
+            kestrel_store::DEFAULT_EXPANSION_EXCLUSIONS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect()
+        });
+    (tap, enabled, exclusions)
+}
+
+/// Does one turn of expansion work and reports anything the owner should know.
+///
+/// While the panel is open the owner is typing into Kestrel's own field, so
+/// nothing typed there is a keyword meant for another application.
+fn tick_expansion(
+    tap: Option<&expansion::Tap>,
+    enabled: bool,
+    exclusions: &[String],
+    snippets: &[kestrel_store::Snippet],
+    panel_open: bool,
+) {
+    let Some(tap) = tap else { return };
+    if panel_open {
+        expansion::reset();
+        return;
+    }
+
+    let outcome = expansion::drain(
+        tap,
+        enabled,
+        focus::frontmost_bundle_id,
+        exclusions,
+        |keyword| {
+            snippets
+                .iter()
+                .find(|snippet| snippet.keyword.as_deref() == Some(keyword))
+                .map(resolve_snippet)
+        },
+    );
+
+    match outcome {
+        Some(Outcome::Declined { keyword, why }) => {
+            eprintln!("kestrel: did not expand '{keyword}': {why}");
+        }
+        Some(Outcome::Failed { keyword, error }) => {
+            eprintln!("kestrel: could not expand '{keyword}': {error}");
+        }
+        Some(Outcome::Expanded(_)) | None => {}
+    }
+}
+
+/// Every keyword currently assigned, which is what the tap watches for.
+fn keywords(snippets: &[kestrel_store::Snippet]) -> Vec<String> {
+    snippets
+        .iter()
+        .filter_map(|snippet| snippet.keyword.clone())
+        .collect()
 }
 
 fn history(store: Option<&Store>, query: &str) -> UsageHistory {
