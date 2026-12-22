@@ -188,22 +188,17 @@ stories are built is a rewrite, not a refactor.
 - [X] T079 [US3] Implement the global expansion disable and per-application exclusion list in `crates/kestrel-store/src/preferences.rs` (FR-032), **shipping the list pre-populated** with applications that implement their own text input, so a user who never opens preferences is never exposed to mis-typed text by default
 - [X] T080 [US3] Implement detection of whether the focused field uses the system's standard text input in `crates/kestrel-platform/src/insertion.rs`, and skip expansion when it does not (FR-029); this is what makes the narrowed guarantee enforceable rather than advisory
 - [ ] T080a [US3] **SPIKE S-04 (reduced)**: run expansion against a system-standard text field, a terminal, a password field and a **Vietnamese Telex input session**; record results in `specs/001-kestrel-launcher/research.md` under R-04. Applications outside the FR-029 guarantee are no longer in scope for this spike
-  - **Runnable now.** Measured 2026-12-22: Accessibility and Input Monitoring are both
-    granted on the development machine. Run `cargo run --release -p kestrel-bench --bin
-    probe_expansion`, then within the 20-second window focus each field in turn and type,
-    including `kestrelprobe` to watch a keyword complete. A non-zero key-event count also
-    settles whether the tap actually receives events, which creating it does not prove.
-
-**Checkpoint**: US1-US3 independently usable. Accessibility and Input Monitoring now matter, but denying them must leave US1 and US2 fully working.
-
----
-
-## Phase 6: User Story 4 — Window Management (Priority: P4)
-
-**Goal**: Reposition and resize the frontmost window by keyboard.
-
-**Independent test**: With a window focused, invoke "left half" and confirm it occupies exactly the left half of the display's usable area, excluding menu bar and Dock.
-
+  - **Half measured 2026-12-22, half still owed.** Accessibility and Input Monitoring are both
+    granted on this machine, so nothing is blocked on permissions.
+    - *Secure field*: settled. A real `NSSecureTextField` raises secure input and a plain field
+      does not, so `insertion::secure_input_active()` agrees with AppKit.
+    - *Terminal*: settled. `cargo run --release -p kestrel-bench --bin probe_field_kind` run from
+      a shell reports `Role("AXScrollArea")` → `NonStandard` → declined, which is FR-029 working.
+    - *Standard field* and *Telex session*: still owed. Both need a second application the probe
+      cannot focus for itself; macOS does not vend a process its own accessibility tree, so this
+      cannot be closed from inside one. Run `probe_expansion`, focus the field under test within
+      the 20-second window and type, including `kestrelprobe` to watch a keyword complete. Use
+      `probe_field_kind` to ask about whatever is in front at any moment.
 - [X] T081 [US4] Implement `AXUIElement` access in `crates/kestrel-platform/src/windows.rs` — frontmost PID from `NSWorkspace.frontmostApplication`, then `AXUIElementCreateApplication` and `kAXFocusedWindowAttribute` per research.md D-04
 - [X] T082 [US4] Implement the single AX↔Cocoa coordinate conversion function in `crates/kestrel-platform/src/windows.rs`; AX is top-left-origin global and Cocoa is bottom-left, and scattering this conversion guarantees sign bugs
 - [X] T083 [US4] Implement position and size read/write via `AXValueCreate` in `crates/kestrel-platform/src/windows.rs`

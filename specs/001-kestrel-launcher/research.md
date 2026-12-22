@@ -297,6 +297,28 @@ with an actual read is kept anyway, because it is strictly better than trusting 
 one AX read on a throttled poll — but the reason recorded for it is now the one the evidence
 supports.
 
+**Third measurement, 2026-12-22** (`probe_field_kind`), which settled the terminal point:
+
+| Observation | Result |
+| --- | --- |
+| Frontmost application | `be.zenjoy.zentty` (a terminal) |
+| Accessibility claimed / answers | true / true |
+| Walk | `Role("AXScrollArea")` |
+| Classified | `NonStandard` → declined |
+
+This is a genuine cross-process inspection: run from a shell, the terminal stays frontmost, so the
+classifier is reading a different process — the case it is built for and the one self-inspection
+could not produce. The role is `AXScrollArea`, which is not one of the four AppKit text roles, so
+the field is declined. That is FR-029 behaving as designed.
+
+Worth separating from the earlier terminal observation: that one also said `NonStandard`, but
+nothing distinguished "AX answered and the role was wrong" from "AX failed and Unknown was
+coerced". `diagnose()` now shows the walk reached `Role(..)`, so the answer is known to be an
+answer rather than a silence.
+
+**S-04 scoreboard**: secure field measured, terminal measured, standard field and Telex session
+still owed. Both of those need a second application the probe cannot focus for itself.
+
 **To finish this spike**: run `cargo run --release -p kestrel-bench --bin probe_expansion`, then
 within the 20-second window focus each of the three remaining fields in turn and type, including
 `kestrelprobe` to watch a keyword complete. A non-zero key-event count also settles whether Input
