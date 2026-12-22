@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, fs, io};
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::{Store, StoreError};
 
@@ -77,6 +77,13 @@ pub enum PreferenceKind {
 
 /// Delete one account, or every account under the supplied service. Implementations
 /// must treat an absent item as success: a crash may replay a completed deletion.
+/// `delete_items` runs inside this module's write transaction, so it must not
+/// call back into the `Store`. These take `&self` through
+/// `Transaction::new_unchecked`, which gives up the compile-time guarantee
+/// that transactions are not nested — the guarantee that made them `&mut`,
+/// and the reason removal could not be offered from a window holding an
+/// `Rc<Store>`. Nothing in the launcher nests them: the only closure passed
+/// here deletes Keychain items and touches no database.
 pub type DeleteKeychainItems<'a> = dyn FnMut(&str, Option<&str>) -> Result<(), StoreError> + 'a;
 
 impl Store {
@@ -230,13 +237,11 @@ impl Store {
     /// # Errors
     /// Rejects a missing extension. Failed external deletion leaves a durable cleanup request.
     pub fn uninstall_extension(
-        &mut self,
+        &self,
         id: &str,
         delete_items: &mut DeleteKeychainItems<'_>,
     ) -> Result<(), StoreError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         if tx.execute("DELETE FROM extensions WHERE id=?1", [id])? == 0 {
             return Err(StoreError::ExtensionNotFound(id.into()));
         }
@@ -260,7 +265,7 @@ impl Store {
     /// # Errors
     /// Propagates filesystem, database and credential deletion errors; retrying is safe.
     pub fn finish_extension_cleanup(
-        &mut self,
+        &self,
         id: &str,
         delete_items: &mut DeleteKeychainItems<'_>,
     ) -> Result<(), StoreError> {
@@ -270,9 +275,7 @@ impl Store {
             .ok_or(StoreError::TemporaryExtensionStore)?;
         // Keep the writer lock until acknowledgment: an old retry must never delete
         // files or credentials belonging to a new installation of the same ID.
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let service = format!("com.kestrel.ext.{id}");
         let mut stmt = tx.prepare(
             "SELECT pref_id FROM extension_cleanup WHERE extension_id=?1 ORDER BY pref_id",

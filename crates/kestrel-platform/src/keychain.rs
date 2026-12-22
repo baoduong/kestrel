@@ -112,6 +112,54 @@ pub fn remove(extension_id: &str, key: &str) -> Result<(), KeychainError> {
     }
 }
 
+/// Removes every secret stored for an extension, whatever their keys.
+///
+/// Uninstall promises that nothing is left behind, and it cannot enumerate
+/// what an extension stored: preferences come and go across versions, so the
+/// only reliable removal is by service. `security-framework` exposes no way
+/// to express that — `PasswordOptions` always carries an account — so the
+/// query is built here against `SecItemDelete`, which deletes every item
+/// matching the attributes it is given.
+///
+/// # Errors
+/// Returns `InvalidExtensionId` for an id that cannot name a service, or
+/// `Refused` with the `OSStatus`. Finding nothing is success: an extension that
+/// stored no secret is already in the state this guarantees.
+pub fn remove_all(extension_id: &str) -> Result<(), KeychainError> {
+    use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType};
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C-unwind" {
+        static kSecClass: &'static CFString;
+        static kSecClassGenericPassword: &'static CFString;
+        static kSecAttrService: &'static CFString;
+        fn SecItemDelete(query: &CFDictionary) -> i32;
+    }
+
+    let service = service(extension_id)?;
+
+    // SAFETY: these are constant CFStrings vended by Security.framework for
+    // the lifetime of the process.
+    let (class_key, generic, service_key) =
+        unsafe { (kSecClass, kSecClassGenericPassword, kSecAttrService) };
+
+    let service = CFString::from_str(&service);
+    let query: CFRetained<CFDictionary<CFType, CFType>> = CFDictionary::from_slices(
+        &[
+            class_key.as_ref() as &CFType,
+            service_key.as_ref() as &CFType,
+        ],
+        &[generic.as_ref() as &CFType, service.as_ref() as &CFType],
+    );
+
+    // SAFETY: the query outlives the call and names only a class and a
+    // service, so the delete is scoped to this extension's own items.
+    match unsafe { SecItemDelete(query.as_opaque()) } {
+        0 | ERR_SEC_ITEM_NOT_FOUND => Ok(()),
+        status => Err(KeychainError::Refused(format!("OSStatus {status}"))),
+    }
+}
+
 /// `errSecItemNotFound` from Security.framework.
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 

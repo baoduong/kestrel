@@ -54,6 +54,8 @@ pub enum StoreError {
     ExtensionNotFound(String),
     #[error("finish pending cleanup for extension {0} before changing it")]
     ExtensionCleanupPending(String),
+    #[error("could not remove an extension's stored credentials: {0}")]
+    KeychainCleanup(String),
     #[error("no matching public preference declaration")]
     PublicPreferenceMismatch,
     #[error("duplicate preference declaration: {0}")]

@@ -21,6 +21,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use kestrel_platform::keychain;
 use kestrel_store::Store;
 use kestrel_store::extensions::Extension;
 
@@ -29,6 +30,21 @@ use kestrel_store::extensions::Extension;
 pub enum Act {
     Enable,
     Disable,
+}
+
+/// What the confirmation asks before an uninstall.
+///
+/// Names the extension and what goes with it. An owner who only wanted it to
+/// stop running wants Disable, so the prompt says so rather than letting them
+/// discover the difference afterwards.
+#[must_use]
+pub fn uninstall_prompt(extension: &Extension) -> String {
+    format!(
+        "Remove {} and everything it stored, including its preferences and \
+         any saved credentials? To stop it running without losing those, \
+         disable it instead.",
+        extension.name
+    )
 }
 
 /// One row, as the table shows it.
@@ -131,6 +147,26 @@ impl Extensions {
         self.reload();
         result
     }
+
+    /// Removes an extension and everything it stored.
+    ///
+    /// The Keychain sweep is injected rather than called directly so the
+    /// decision logic stays testable without touching the real login
+    /// keychain; `kestrel_platform::keychain::remove_all` is what the window
+    /// passes.
+    ///
+    /// # Errors
+    /// Reports what the store said. The list reloads either way, so a partial
+    /// failure never leaves the tab showing something that is no longer true.
+    pub fn uninstall(
+        &self,
+        id: &str,
+        delete_items: &mut kestrel_store::extensions::DeleteKeychainItems<'_>,
+    ) -> Result<(), kestrel_store::StoreError> {
+        let result = self.store.uninstall_extension(id, delete_items);
+        self.reload();
+        result
+    }
 }
 
 #[cfg(test)]
@@ -179,6 +215,17 @@ mod tests {
     }
 
     #[test]
+    fn the_uninstall_prompt_names_what_is_lost_and_offers_the_lesser_action() {
+        let prompt = uninstall_prompt(&extension("Ghi chú", true, None));
+        assert!(prompt.contains("Ghi chú"));
+        assert!(prompt.contains("credentials"));
+        assert!(
+            prompt.contains("disable it instead"),
+            "an owner who only wants it stopped should be told the lesser action exists"
+        );
+    }
+
+    #[test]
     fn the_toggle_names_what_pressing_it_does_not_the_current_state() {
         assert_eq!(toggle_label(toggle_for(true)), "Disable");
         assert_eq!(toggle_label(toggle_for(false)), "Enable");
@@ -213,7 +260,12 @@ struct ControllerState {
     extensions: Extensions,
     table: Retained<NSTableView>,
     toggle: Retained<NSButton>,
+    remove: Retained<NSButton>,
     status: Retained<objc2_app_kit::NSTextField>,
+    /// The extension the owner has asked to remove, waiting for the separate
+    /// confirm button. Cleared by anything else, so a stale arming cannot
+    /// remove something the owner has since moved away from.
+    armed: RefCell<Option<String>>,
 }
 
 define_class!(
@@ -273,10 +325,74 @@ define_class!(
             };
             state.status.setStringValue(&NSString::from_str(&message));
             state.table.reloadData();
+            disarm(state);
+            refresh_toggle(&state.extensions, &state.table, &state.toggle);
+        }
+
+        #[unsafe(method(askToRemove:))]
+        fn ask_to_remove(&self, _sender: &AnyObject) {
+            let state = self.ivars();
+            let Some(extension) = usize::try_from(state.table.selectedRow())
+                .ok()
+                .and_then(|index| state.extensions.at(index))
+            else {
+                state
+                    .status
+                    .setStringValue(&NSString::from_str("Select an extension first."));
+                return;
+            };
+
+            // Arming only. The confirm is a different button, so pressing
+            // this one twice — or holding Return on it — can never remove
+            // anything.
+            *state.armed.borrow_mut() = Some(extension.id.clone());
+            state
+                .status
+                .setStringValue(&NSString::from_str(&uninstall_prompt(&extension)));
+            state.remove.setEnabled(true);
+        }
+
+        #[unsafe(method(confirmRemove:))]
+        fn confirm_remove(&self, _sender: &AnyObject) {
+            let state = self.ivars();
+            let Some(id) = state.armed.borrow_mut().take() else {
+                return;
+            };
+
+            let message = match state
+                .extensions
+                .uninstall(&id, &mut |service, account| sweep(service, account))
+            {
+                Ok(()) => format!("Removed {id}."),
+                Err(error) => format!("{id}: {error}"),
+            };
+            state.status.setStringValue(&NSString::from_str(&message));
+            state.table.reloadData();
+            state.remove.setEnabled(false);
             refresh_toggle(&state.extensions, &state.table, &state.toggle);
         }
     }
 );
+
+/// Clears a pending removal.
+fn disarm(state: &ControllerState) {
+    state.armed.borrow_mut().take();
+    state.remove.setEnabled(false);
+}
+
+/// Deletes an extension's Keychain items, by key or by whole service.
+///
+/// The store hands a service name already prefixed; `keychain` builds that
+/// prefix from an extension id, so the prefix is stripped back off rather
+/// than applied twice.
+fn sweep(service: &str, account: Option<&str>) -> Result<(), kestrel_store::StoreError> {
+    let id = service.strip_prefix("com.kestrel.ext.").unwrap_or(service);
+    let outcome = match account {
+        Some(key) => keychain::remove(id, key),
+        None => keychain::remove_all(id),
+    };
+    outcome.map_err(|error| kestrel_store::StoreError::KeychainCleanup(error.to_string()))
+}
 
 /// Keeps the toggle naming the action for whatever is selected.
 fn refresh_toggle(extensions: &Extensions, table: &NSTableView, toggle: &NSButton) {
@@ -287,6 +403,41 @@ fn refresh_toggle(extensions: &Extensions, table: &NSTableView, toggle: &NSButto
     let label = act.map_or("Enable", toggle_label);
     toggle.setTitle(&NSString::from_str(label));
     toggle.setEnabled(act.is_some());
+}
+
+/// The row of actions: toggle, ask, and the separate confirm.
+///
+/// Three buttons rather than two because the confirm must not be the button
+/// the owner just pressed. `confirm.rs` makes the same argument for the
+/// keyboard gate: Return repeats when held, so a destructive action reachable
+/// by pressing the same control twice is reachable by accident.
+fn buttons(mtm: MainThreadMarker, y: f64) -> [Retained<NSButton>; 3] {
+    let toggle = widgets::push_button(
+        mtm,
+        NSRect::new(
+            NSPoint::new(0.0, y),
+            NSSize::new(BUTTON_WIDTH, widgets::ROW_HEIGHT),
+        ),
+        "Enable",
+    );
+    let ask = widgets::push_button(
+        mtm,
+        NSRect::new(
+            NSPoint::new(BUTTON_WIDTH + ROW_GAP, y),
+            NSSize::new(BUTTON_WIDTH, widgets::ROW_HEIGHT),
+        ),
+        "Uninstall…",
+    );
+    let remove = widgets::push_button(
+        mtm,
+        NSRect::new(
+            NSPoint::new((BUTTON_WIDTH + ROW_GAP) * 2.0, y),
+            NSSize::new(BUTTON_WIDTH + 50.0, widgets::ROW_HEIGHT),
+        ),
+        "Remove permanently",
+    );
+    remove.setEnabled(false);
+    [toggle, ask, remove]
 }
 
 /// The Extensions tab.
@@ -313,8 +464,8 @@ impl ExtensionsSection {
             if empty {
                 empty_message()
             } else {
-                "Disabling keeps an extension's preferences and saved credentials; \
-                 removal is not available from this window yet."
+                "Disabling keeps an extension's preferences and saved credentials. \
+                 Removing discards both."
             },
             false,
         );
@@ -341,14 +492,7 @@ impl ExtensionsSection {
         scroll.setAutohidesScrollers(true);
 
         y -= widgets::ROW_HEIGHT + ROW_GAP;
-        let toggle = widgets::push_button(
-            mtm,
-            NSRect::new(
-                NSPoint::new(0.0, y),
-                NSSize::new(BUTTON_WIDTH, widgets::ROW_HEIGHT),
-            ),
-            "Enable",
-        );
+        let [toggle, ask, remove] = buttons(mtm, y);
 
         y -= 16.0 + ROW_GAP;
         let status = widgets::label(
@@ -362,7 +506,9 @@ impl ExtensionsSection {
             extensions,
             table: table.clone(),
             toggle: toggle.clone(),
+            remove: remove.clone(),
             status: status.clone(),
+            armed: RefCell::new(None),
         });
         let controller: Retained<ExtensionsController> =
             unsafe { msg_send![super(controller), init] };
@@ -381,7 +527,13 @@ impl ExtensionsSection {
             let target: &AnyObject = &controller;
             toggle.setTarget(Some(target));
             toggle.setAction(Some(sel!(toggleSelected:)));
+            ask.setTarget(Some(target));
+            ask.setAction(Some(sel!(askToRemove:)));
+            remove.setTarget(Some(target));
+            remove.setAction(Some(sel!(confirmRemove:)));
         }
+
+        super::chain_key_views(&[&table, &toggle, &ask, &remove]);
 
         refresh_toggle(&controller.ivars().extensions, &table, &toggle);
 
@@ -392,6 +544,8 @@ impl ExtensionsSection {
         view.addSubview(&message);
         view.addSubview(&scroll);
         view.addSubview(&toggle);
+        view.addSubview(&ask);
+        view.addSubview(&remove);
         view.addSubview(&status);
 
         Self {

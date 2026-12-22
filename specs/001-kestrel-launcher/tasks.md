@@ -299,22 +299,28 @@ stories are built is a rewrite, not a refactor.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
-  - **Reopened, then mostly closed 2026-12-22.** Six of FR-053's seven areas were already
-    real: global hotkey and per-layout hotkeys (`HotkeyAction::{Summon, Layout(..)}`),
-    appearance, result limits, snippet expansion, and excluded applications and folders. The
-    seventh was an `extensions_placeholder()` whose text said the feature would appear "once
-    extension support ships" — which it had, earlier the same day, in US6.
-  - The tab is now real: it lists installed extensions with version and state, says when one
-    has failed, and enables or disables the selected one. `Store::set_extension_enabled` had
-    to be added — the `enabled` column had existed since the table was created with nothing
-    able to write it, so an extension could be installed or destroyed with nothing in between.
-  - **Removal is still not here, and the reason is structural.**
-    `Store::uninstall_extension` takes `&mut Store` for its transaction, while this window
-    holds `Rc<Store>` because the process opens one connection that every section shares.
-    Adding removal means changing that sharing model — `Rc<RefCell<Store>>`, or an `&self`
-    transaction — which touches every section and `kestrel-app`. That is a decision, not a
-    detail, so it is left visible rather than bodged.
+- [X] T133 [P] Implement the preferences window in `crates/kestrel-ui/src/preferences.rs` covering every key in FR-053
+  - **Reopened and closed 2026-12-22.** Six of FR-053's seven areas were already real:
+    global hotkey and per-layout hotkeys (`HotkeyAction::{Summon, Layout(..)}`), appearance,
+    result limits, snippet expansion, and excluded applications and folders. The seventh was
+    an `extensions_placeholder()` whose text said the feature would appear "once extension
+    support ships" — which it had, earlier the same day, in US6.
+  - The tab now lists installed extensions with version and state, says when one has failed,
+    enables or disables the selected one, and removes one. Three things had to be built for
+    that: `Store::set_extension_enabled`, because the `enabled` column had existed since the
+    table was created with nothing able to write it; `keychain::remove_all`, because uninstall
+    promises nothing is left behind and `security-framework` cannot express "delete every item
+    for this service"; and `StoreError::KeychainCleanup`, because that failure had no variant.
+  - **A justification that turned out to be wrong, recorded because it nearly stopped the
+    work.** Removal was first left out on the grounds that `uninstall_extension` needs
+    `&mut Store` while the window holds `Rc<Store>`, so offering it would mean changing the
+    sharing model across every section. `Transaction::new_unchecked` takes `&self` and an
+    explicit behaviour, so the two methods became `&self` with no change to how the store is
+    shared. What is given up is the compile-time guarantee against nested transactions, which
+    is why `DeleteKeychainItems` now documents that it must not call back into the store.
+  - Confirmation is a second, separate button rather than a second press of the first. Return
+    repeats when held, and `confirm.rs` exists because a destructive action reachable by
+    pressing one control twice is reachable by accident.
 - [X] T134 [P] Implement start-at-login in `crates/kestrel-platform/src/login_item.rs` (FR-059)
 - [X] T135 [P] Implement file search via the `MDQuery` C API in `crates/kestrel-platform/src/spotlight.rs` as a distinct explicitly-invoked mode, so file results never crowd out applications and commands in the default query (FR-013)
 - [X] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
