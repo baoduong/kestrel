@@ -61,6 +61,22 @@ stories are built is a rewrite, not a refactor.
 - [X] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
 - [X] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
 - [X] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
+- [ ] T148 **Found 2026-12-22 by audit; no task owned this.** Surface and run installed extension
+  commands in the launcher (FR-045, FR-046, FR-047). US6 built the manifest, protocol, supervisor,
+  limits, store, install flow and preferences tab, and T127 correctly added
+  `SearchableItem::extension_command` in `kestrel-core`. Nothing in `kestrel-app` calls it:
+  `Catalog` has no extensions field and `items()` never builds one, so an installed extension's
+  commands never appear in search and the whole of US6 is unreachable from the launcher.
+  - **Why this is not a small fix.** `kestrel-app` does not depend on `kestrel-ext` and has no
+    tokio; the supervisor is async while the AppKit loop is synchronous `pump_once`. The bridge
+    pattern already exists in `bus.rs` (worker thread plus channel), so follow it rather than
+    inventing another.
+  - **Scope**: load each enabled extension's manifest from its `install_path`; build items with
+    `SearchableItem::extension_command`; add `Hit::ExtensionCommand`; run the chosen command
+    through `Supervisor` off the interaction path; show its items, and its errors, in the panel.
+  - **Do not land half of it.** Showing commands that do nothing when activated satisfies FR-045
+    on paper while lying to the owner, which is worse than not showing them.
+
 - [ ] T019 Define the `Platform` traits in `crates/kestrel-platform/src/lib.rs` — one per subsystem (hotkey, apps, clipboard, windows, insertion, spotlight, keychain, permissions) — so integration tests can substitute fakes
   - **Deferred 2026-12-22, deliberately.** The stated purpose is "so integration tests can
     substitute fakes". No test does: `tests/integration/no_network.rs` runs the real binaries and
