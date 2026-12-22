@@ -378,6 +378,54 @@ pub fn is_command_chord(event: &CGEvent) -> bool {
 mod tests {
     use super::*;
 
+    /// Builds a key event carrying `text`, without ever posting it.
+    ///
+    /// `char_from_event` is how a keystroke becomes a character, and it is
+    /// the only place non-ASCII input can be lost. Exercising it needs a real
+    /// `CGEvent` rather than a stub, but creating one and reading it back
+    /// types nothing anywhere: posting is what would.
+    fn event_carrying(text: &str) -> objc2_core_foundation::CFRetained<CGEvent> {
+        let event = CGEvent::new_keyboard_event(None, 0, true).expect("a keyboard event");
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+
+        // SAFETY: the slice is live for the call and its length is given in
+        // UTF-16 units, which is what this expects.
+        unsafe {
+            CGEvent::keyboard_set_unicode_string(Some(&event), utf16.len() as _, utf16.as_ptr());
+        }
+        event
+    }
+
+    #[test]
+    fn an_ascii_keystroke_comes_back_as_itself() {
+        assert_eq!(char_from_event(&event_carrying("a")), Some('a'));
+    }
+
+    #[test]
+    fn a_vietnamese_keystroke_survives_the_round_trip() {
+        // The owner types Telex. A character lost here is a keyword that
+        // never completes, with nothing to show why.
+        for text in ["ế", "ồ", "ư", "đ"] {
+            assert_eq!(
+                char_from_event(&event_carrying(text)),
+                text.chars().next(),
+                "{text} did not survive"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_first_character_is_taken_from_a_longer_payload() {
+        // An input method can commit several characters at once. The buffer
+        // takes one per event by design; this pins which one.
+        assert_eq!(char_from_event(&event_carrying("xin")), Some('x'));
+    }
+
+    #[test]
+    fn an_empty_payload_yields_nothing_rather_than_a_placeholder() {
+        assert_eq!(char_from_event(&event_carrying("")), None);
+    }
+
     fn keywords() -> Vec<String> {
         vec!["@@".to_owned(), "ddr".to_owned(), "addr".to_owned()]
     }
