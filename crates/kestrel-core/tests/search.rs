@@ -1,5 +1,5 @@
 use kestrel_core::{
-    corpus::{Corpus, CorpusError, ItemId, SearchableItem},
+    corpus::{Corpus, CorpusError, IconRef, ItemId, ItemSource, SearchableItem},
     matcher::{MatchTier, Matcher},
     ranking::{UsageHistory, UsageRecord, bump, decay},
 };
@@ -10,6 +10,9 @@ fn item(title: &str) -> SearchableItem {
         title: title.into(),
         subtitle: None,
         keywords: Vec::new(),
+        icon: IconRef::SystemSymbol("gear".into()),
+        source: ItemSource::System,
+        actions: Vec::new(),
     }
 }
 

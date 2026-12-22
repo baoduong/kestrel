@@ -57,7 +57,7 @@ stories are built is a rewrite, not a refactor.
 
 - [X] T013 Define the `SearchableItem` struct and `ItemId` enum in `crates/kestrel-core/src/corpus.rs` per data-model.md's SearchableItem entity, with variants `App`, `Command`, `Snippet`, `Quicklink`, `File`, `Extension`
 - [X] T014 [P] Define `MatchResult` and the `MatchTier` ordering (`Exact` > `Alias` > `Prefix` > `WordBoundary` > `Scattered`) in `crates/kestrel-core/src/matcher.rs` per data-model.md's MatchResult entity
-- [ ] T015 [P] Define `Action`, `ItemSource` and `IconRef` in `crates/kestrel-core/src/corpus.rs`
+- [X] T015 [P] Define `Action`, `ItemSource` and `IconRef` in `crates/kestrel-core/src/corpus.rs`
 - [X] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
 - [X] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
 - [X] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
@@ -259,18 +259,18 @@ stories are built is a rewrite, not a refactor.
 
 ### Supervision
 
-- [ ] T111 [US6] Implement child spawn into its own process group via `process_group(0)` in `crates/kestrel-ext/src/supervisor.rs` per research.md D-15
-- [ ] T112 [US6] Drain stdout **and** stderr concurrently from the moment of spawn in `crates/kestrel-ext/src/supervisor.rs`; draining one pipe only deadlocks the child at ~64 KiB
-- [ ] T113 [US6] Implement the bounded 64 KiB stderr ring buffer in `crates/kestrel-ext/src/supervisor.rs` so a log flood cannot exhaust host memory
-- [ ] T114 [US6] Implement per-request `tokio::time::timeout` and SIGTERM → 500 ms → SIGKILL escalation to the **process group** in `crates/kestrel-ext/src/supervisor.rs`
-- [ ] T115 [US6] Always await `child.wait()` and set `kill_on_drop(true)` in `crates/kestrel-ext/src/supervisor.rs` to prevent zombies
-- [ ] T116 [US6] Implement the five-way exit classification in `crates/kestrel-ext/src/supervisor.rs` — clean, error, crash, hung, protocol death — each reported distinctly per contracts/extension-protocol.md §7
-- [ ] T117 [US6] Implement per-extension and global concurrency semaphores in `crates/kestrel-ext/src/supervisor.rs`, keeping the UI thread off any extension await (Principle II)
+- [X] T111 [US6] Implement child spawn into its own process group via `process_group(0)` in `crates/kestrel-ext/src/supervisor.rs` per research.md D-15
+- [X] T112 [US6] Drain stdout **and** stderr concurrently from the moment of spawn in `crates/kestrel-ext/src/supervisor.rs`; draining one pipe only deadlocks the child at ~64 KiB
+- [X] T113 [US6] Implement the bounded 64 KiB stderr ring buffer in `crates/kestrel-ext/src/supervisor.rs` so a log flood cannot exhaust host memory
+- [X] T114 [US6] Implement per-request `tokio::time::timeout` and SIGTERM → 500 ms → SIGKILL escalation to the **process group** in `crates/kestrel-ext/src/supervisor.rs`
+- [X] T115 [US6] Always await `child.wait()` and set `kill_on_drop(true)` in `crates/kestrel-ext/src/supervisor.rs` to prevent zombies
+- [X] T116 [US6] Implement the five-way exit classification in `crates/kestrel-ext/src/supervisor.rs` — clean, error, crash, hung, protocol death — each reported distinctly per contracts/extension-protocol.md §7
+- [X] T117 [US6] Implement per-extension and global concurrency semaphores in `crates/kestrel-ext/src/supervisor.rs`, keeping the UI thread off any extension await (Principle II)
 
 ### Limits
 
-- [ ] T118 [US6] Set `RLIMIT_CPU`, `RLIMIT_NOFILE` and `RLIMIT_CORE` in `pre_exec` in `crates/kestrel-ext/src/limits.rs`, calling only async-signal-safe functions there — no allocation and no locks, because the child forked from a multithreaded runtime
-- [ ] T119 [US6] Implement the `ri_phys_footprint` memory watchdog sampling every 250-500 ms in `crates/kestrel-ext/src/limits.rs`; this is **detection and termination, not a hard limit** (plan Complexity Tracking C-01)
+- [X] T118 [US6] Set `RLIMIT_CPU`, `RLIMIT_NOFILE` and `RLIMIT_CORE` in `pre_exec` in `crates/kestrel-ext/src/limits.rs`, calling only async-signal-safe functions there — no allocation and no locks, because the child forked from a multithreaded runtime
+- [X] T119 [US6] Implement the `ri_phys_footprint` memory watchdog sampling every 250-500 ms in `crates/kestrel-ext/src/limits.rs`; this is **detection and termination, not a hard limit** (plan Complexity Tracking C-01)
 
 ### Install and preferences
 
@@ -281,7 +281,7 @@ stories are built is a rewrite, not a refactor.
 - [X] T124 [US6] Implement update semantics in `crates/kestrel-store/src/extensions.rs` — preferences survive by `id`, removed preferences have their values and Keychain items deleted, and a type-changed preference is reset rather than reinterpreted
 - [X] T125 [US6] Implement complete uninstall in `crates/kestrel-store/src/extensions.rs` removing the row, preferences, Keychain items and `data_dir` (FR-051)
 - [ ] T126 [US6] Implement required-preference prompting on first run in `crates/kestrel-ui/src/extension_install.rs` (FR-048)
-- [ ] T127 [US6] Surface extension commands as `SearchableItem`s with extension attribution in `crates/kestrel-core/src/corpus.rs`; identically-named commands from different extensions stay distinct via `ItemId::Extension` (FR-045, spec edge case)
+- [X] T127 [US6] Surface extension commands as `SearchableItem`s with extension attribution in `crates/kestrel-core/src/corpus.rs`; identically-named commands from different extensions stay distinct via `ItemId::Extension` (FR-045, spec edge case)
 
 ### Reference extensions and conformance
 

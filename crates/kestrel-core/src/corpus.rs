@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ItemId {
@@ -10,12 +11,58 @@ pub enum ItemId {
     Extension { ext: String, cmd: String },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Open,
+    Run,
+    Insert,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ItemSource {
+    Application,
+    System,
+    Snippet,
+    Quicklink,
+    Extension(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum IconRef {
+    BundlePath(PathBuf),
+    CachedFile(PathBuf),
+    SystemSymbol(String),
+    ExtensionProvided(PathBuf),
+}
+
 #[derive(Clone, Debug)]
 pub struct SearchableItem {
     pub id: ItemId,
     pub title: String,
     pub subtitle: Option<String>,
     pub keywords: Vec<String>,
+    pub icon: IconRef,
+    pub source: ItemSource,
+    /// Return invokes the first action; the menu offers the remaining actions in order.
+    pub actions: Vec<Action>,
+}
+
+impl SearchableItem {
+    #[must_use]
+    pub fn extension_command(ext: &str, cmd: &str, title: &str) -> Self {
+        Self {
+            id: ItemId::Extension {
+                ext: ext.to_owned(),
+                cmd: cmd.to_owned(),
+            },
+            title: title.to_owned(),
+            subtitle: None,
+            keywords: Vec::new(),
+            icon: IconRef::SystemSymbol("puzzlepiece.extension".into()),
+            source: ItemSource::Extension(ext.to_owned()),
+            actions: vec![Action::Run],
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -99,6 +146,55 @@ impl Exclusions {
                 .folders
                 .iter()
                 .any(|f| location.starts_with(f.as_str()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, Corpus, ItemId, ItemSource, SearchableItem};
+    use crate::{matcher::Matcher, ranking::UsageHistory};
+
+    #[test]
+    fn an_extension_command_identifies_its_owner_and_runs_on_return() {
+        let item = SearchableItem::extension_command("vn.example.weather", "forecast", "Dự báo");
+
+        assert_eq!(
+            item.source,
+            ItemSource::Extension("vn.example.weather".into())
+        );
+        assert_eq!(item.actions.first(), Some(&Action::Run));
+    }
+
+    #[test]
+    fn both_extensions_remain_findable_when_their_commands_share_a_vietnamese_title_and_id() {
+        let owners = ["vn.example.weather", "vn.example.calendar"];
+        let title = "Dự báo thời tiết";
+        let corpus = Corpus::try_from(
+            owners
+                .map(|ext| SearchableItem::extension_command(ext, "forecast", title))
+                .to_vec(),
+        )
+        .unwrap();
+
+        let hits = Matcher::default().search(&corpus, title, &UsageHistory::new(), 0, None);
+
+        assert_eq!(hits.len(), 2);
+        for ext in owners {
+            let id = ItemId::Extension {
+                ext: ext.into(),
+                cmd: "forecast".into(),
+            };
+            assert!(hits.iter().any(|hit| hit.item_id == id));
+            assert_eq!(
+                corpus
+                    .items()
+                    .iter()
+                    .find(|item| item.id == id)
+                    .unwrap()
+                    .title,
+                title
+            );
+        }
     }
 }
 

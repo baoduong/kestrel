@@ -271,7 +271,7 @@ mod tests {
         // FR-058 asks for an explanation at the moment of request. A blank
         // one would leave the owner approving something unexplained.
         for permission in Permission::ALL {
-            assert!(!permission.title().is_empty());
+            assert_ne!(permission.title(), "");
             assert!(
                 permission.enables().len() > 20,
                 "{} needs a real explanation, not a label",

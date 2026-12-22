@@ -5,6 +5,8 @@
 //! cannot take the launcher with it. The wire format is specified in
 //! `specs/001-kestrel-launcher/contracts/extension-protocol.md`.
 
+mod limits;
 pub mod manifest;
 pub mod protocol;
 pub mod schema;
+pub mod supervisor;

@@ -1,4 +1,4 @@
-use kestrel_core::corpus::{Corpus, Exclusions, ItemId, SearchableItem};
+use kestrel_core::corpus::{Corpus, Exclusions, IconRef, ItemId, ItemSource, SearchableItem};
 use kestrel_core::matcher::Matcher;
 use kestrel_core::ranking::UsageHistory;
 use kestrel_core::snippets::{SnippetContext, resolve};
@@ -16,6 +16,9 @@ fn main() {
             title: s.name.clone(),
             subtitle: None,
             keywords: s.keyword.clone().into_iter().collect(),
+            icon: IconRef::SystemSymbol("doc.text".into()),
+            source: ItemSource::Snippet,
+            actions: Vec::new(),
         })
         .collect();
     let corpus = Corpus::try_from(items).expect("corpus");

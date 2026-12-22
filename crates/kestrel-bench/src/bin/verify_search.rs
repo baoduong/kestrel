@@ -5,7 +5,7 @@
 //! can: real discovered applications, the real corpus, the real matcher, the
 //! real ranker. If this passes and the hotkey works, the loop works.
 
-use kestrel_core::corpus::{Corpus, ItemId, SearchableItem};
+use kestrel_core::corpus::{Corpus, IconRef, ItemId, ItemSource, SearchableItem};
 use kestrel_core::matcher::Matcher;
 use kestrel_core::ranking::UsageHistory;
 use kestrel_platform::apps;
@@ -19,6 +19,9 @@ fn main() {
             title: app.name.clone(),
             subtitle: Some(app.bundle_id.clone()),
             keywords: Vec::new(),
+            icon: IconRef::BundlePath(app.path.clone()),
+            source: ItemSource::Application,
+            actions: Vec::new(),
         })
         .collect();
 
