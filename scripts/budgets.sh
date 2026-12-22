@@ -31,4 +31,7 @@ say "Search path over the real installed corpus"
 say "Panel behaviour"
 ./target/release/verify_panel
 
+say "Calculator: no input may produce a wrong answer"
+./target/release/verify_calc
+
 say "All budgets met"

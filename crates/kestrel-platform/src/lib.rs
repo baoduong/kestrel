@@ -8,3 +8,5 @@ pub mod hotkey;
 pub mod apps;
 
 pub mod watch;
+
+pub mod clipboard;

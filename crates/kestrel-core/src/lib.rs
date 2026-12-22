@@ -8,6 +8,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod calc;
 pub mod corpus;
 pub mod matcher;
 pub mod ranking;
+mod units;

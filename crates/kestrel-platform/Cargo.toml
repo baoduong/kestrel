@@ -20,5 +20,5 @@ pedantic = { level = "warn", priority = -1 }
 global-hotkey = "0.11"
 notify = "9"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSImage", "NSGraphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSImage", "NSGraphics", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSURL", "NSFileManager", "NSDictionary", "NSArray", "NSError", "NSValue"] }

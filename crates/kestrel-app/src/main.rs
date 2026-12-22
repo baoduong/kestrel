@@ -2,10 +2,12 @@
 //!
 //! Runs as a background agent with no Dock icon, summoned by a global hotkey.
 
+use kestrel_core::calc;
 use kestrel_core::corpus::{Corpus, Exclusions, ItemId, SearchableItem};
 use kestrel_core::matcher::Matcher;
 use kestrel_core::ranking::{UsageHistory, UsageRecord};
 use kestrel_platform::apps::{self, App};
+use kestrel_platform::clipboard;
 use kestrel_platform::hotkey::{Binding, Hotkey};
 use kestrel_platform::watch::AppWatcher;
 use kestrel_store::Store;
@@ -83,7 +85,7 @@ fn main() {
     panel.content_view().addSubview(list.view());
 
     let mut matcher = Matcher::default();
-    let mut shown: Vec<ItemId> = Vec::new();
+    let mut shown: Vec<Hit> = Vec::new();
     let mut open = false;
 
     eprintln!(
@@ -154,6 +156,16 @@ fn main() {
     }
 }
 
+/// What a visible row will do when activated.
+///
+/// A calculation is not a corpus item: it exists only for the current query,
+/// so it cannot be an `ItemId` and cannot be ranked. It is prepended instead,
+/// which is also why it always lands on row 0 and starts selected.
+enum Hit {
+    Calculation { plain: String },
+    Application(ItemId),
+}
+
 fn items(installed: &[App], rules: &Exclusions) -> Vec<SearchableItem> {
     installed
         .iter()
@@ -205,7 +217,7 @@ fn refresh(
     corpus: &Corpus,
     field: &QueryField,
     list: &mut ResultList,
-    shown: &mut Vec<ItemId>,
+    shown: &mut Vec<Hit>,
     installed: &[App],
     store: Option<&Store>,
 ) {
@@ -224,7 +236,7 @@ fn render(
     corpus: &Corpus,
     field: &QueryField,
     list: &mut ResultList,
-    shown: &mut Vec<ItemId>,
+    shown: &mut Vec<Hit>,
     installed: &[App],
     store: Option<&Store>,
 ) -> String {
@@ -237,7 +249,23 @@ fn render(
 
     shown.clear();
     let mut rows = Vec::with_capacity(VISIBLE_ROWS);
-    for result in results.iter().take(VISIBLE_ROWS) {
+
+    // An answer goes above the applications because when a query evaluates,
+    // that is almost always what was wanted; anything else that happens to
+    // match "12*7" is a coincidence.
+    if let Some(answer) = calc::evaluate(&query) {
+        rows.push(Row {
+            title: answer.display.clone(),
+            subtitle: Some("Copy answer".to_owned()),
+            highlights: Vec::new(),
+            icon_path: None,
+        });
+        shown.push(Hit::Calculation {
+            plain: answer.plain,
+        });
+    }
+
+    for result in results.iter().take(VISIBLE_ROWS - rows.len()) {
         let ItemId::App(bundle_id) = &result.item_id else {
             continue;
         };
@@ -250,7 +278,7 @@ fn render(
             highlights: result.indices.clone(),
             icon_path: Some(app.path.to_string_lossy().into_owned()),
         });
-        shown.push(result.item_id.clone());
+        shown.push(Hit::Application(result.item_id.clone()));
     }
 
     if rows.is_empty() {
@@ -269,14 +297,21 @@ fn render(
 
 fn activate(
     list: &ResultList,
-    shown: &[ItemId],
+    shown: &[Hit],
     installed: &[App],
     field: &QueryField,
     store: &mut Option<Store>,
 ) {
     let Some(index) = list.selected() else { return };
-    let Some(ItemId::App(bundle_id)) = shown.get(index) else {
-        return;
+    let Some(hit) = shown.get(index) else { return };
+
+    let bundle_id = match hit {
+        Hit::Calculation { plain } => {
+            clipboard::write_text(plain);
+            return;
+        }
+        Hit::Application(ItemId::App(bundle_id)) => bundle_id,
+        Hit::Application(_) => return,
     };
     let Some(app) = installed.iter().find(|a| &a.bundle_id == bundle_id) else {
         return;

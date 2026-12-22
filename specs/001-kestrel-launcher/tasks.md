@@ -133,14 +133,14 @@ stories are built is a rewrite, not a refactor.
 
 **Independent test**: Summon, type an arithmetic expression, see the result as the top result before pressing anything, press Return, and find the result on the clipboard.
 
-- [ ] T054 [P] [US2] Implement the expression tokenizer and parser in `crates/kestrel-core/src/calc.rs` supporting the four operations, parentheses, exponentiation and percentages (FR-016)
-- [ ] T055 [US2] Implement evaluation with locale-aware decimal separator handling in `crates/kestrel-core/src/calc.rs` — a comma decimal separator must not be ambiguous against argument separators (spec edge case)
-- [ ] T056 [P] [US2] Implement unit conversion for length, mass, temperature, data size and duration in `crates/kestrel-core/src/units.rs` (FR-017)
-- [ ] T057 [US2] Implement readable formatting for very large, very small and non-finite results in `crates/kestrel-core/src/calc.rs` (FR-019, spec edge case)
-- [ ] T058 [US2] Implement silent fallback to search results on an incomplete or invalid expression in `crates/kestrel-core/src/calc.rs` — never an incorrect result, never an error dialog interrupting typing (FR-019)
-- [ ] T059 [P] [US2] Implement current-clipboard write in `crates/kestrel-platform/src/clipboard.rs` — the current item only, no polling and no history (FR-018)
-- [ ] T060 [US2] Wire the calculation result as the top result with Return copying the plain value in `crates/kestrel-app/src/main.rs`
-- [ ] T061 [P] [US2] Add unit tests for `crates/kestrel-core/src/calc.rs` and `units.rs` in `crates/kestrel-core/tests/calc.rs` covering precedence, malformed input, locale separators and extreme values — pure logic with no platform dependency, so a test is cheaper than a manual check
+- [X] T054 [P] [US2] Implement the expression tokenizer and parser in `crates/kestrel-core/src/calc.rs` supporting the four operations, parentheses, exponentiation and percentages (FR-016)
+- [X] T055 [US2] Implement evaluation with locale-aware decimal separator handling in `crates/kestrel-core/src/calc.rs` — a comma decimal separator must not be ambiguous against argument separators (spec edge case)
+- [X] T056 [P] [US2] Implement unit conversion for length, mass, temperature, data size and duration in `crates/kestrel-core/src/units.rs` (FR-017)
+- [X] T057 [US2] Implement readable formatting for very large, very small and non-finite results in `crates/kestrel-core/src/calc.rs` (FR-019, spec edge case)
+- [X] T058 [US2] Implement silent fallback to search results on an incomplete or invalid expression in `crates/kestrel-core/src/calc.rs` — never an incorrect result, never an error dialog interrupting typing (FR-019)
+- [X] T059 [P] [US2] Implement current-clipboard write in `crates/kestrel-platform/src/clipboard.rs` — the current item only, no polling and no history (FR-018)
+- [X] T060 [US2] Wire the calculation result as the top result with Return copying the plain value in `crates/kestrel-app/src/main.rs`
+- [X] T061 [P] [US2] Add unit tests for `crates/kestrel-core/src/calc.rs` and `units.rs` in `crates/kestrel-core/tests/calc.rs` covering precedence, malformed input, locale separators and extreme values — pure logic with no platform dependency, so a test is cheaper than a manual check
 
 **Checkpoint**: US1 and US2 both work independently. Still zero permissions required.
 
