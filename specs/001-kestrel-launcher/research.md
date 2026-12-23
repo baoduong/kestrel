@@ -333,6 +333,29 @@ unicode payload themselves. Setting the thing under test is how a test survives 
 meant to catch — the same shape as the emoji chunking bug and `SecItemDelete`, which also passed
 everything until something real ran through them.
 
+### D-23: a probe that proves the API and not the integration
+
+`probe_files` showed the index returning six real files in 153ms, and file search still sat at
+"Searching files…" forever when the owner used it. The probe passed because it did two things the
+launcher did not: it turned the run loop, and it polled the same running query again without
+re-sending it.
+
+The launcher redrew only on `take_dirty()`, so after the first poll returned `Gathering` nothing
+asked again — the answer arrived and no one was listening. Adding a poll alone would not have
+fixed it: `refresh_files` called `set_query` every time, and `set_query` retires the running query
+and starts another, so each poll would have restarted gathering and the panel would have shown the
+same frozen message for a different reason.
+
+Both halves are now in the launcher: poll while gathering, and send to the index only when the
+text actually changed. `probe_files --resend` reproduces the second half on demand — it times out
+at five seconds where the default mode finishes in under 200ms, which is the regression evidence
+this fix has instead of a unit test. A unit test would need a fake index, and T019's traits were
+deferred precisely because nothing substitutes fakes here.
+
+Worth naming plainly: this is the fourth green result in this project that proved less than it
+looked, and the first one I built myself to prevent exactly that. Testing the API is not testing
+the caller.
+
 **S-04 scoreboard**: secure field, terminal and standard field measured; the Telex session still
 owed. Both of those need a second application the probe cannot focus for itself.
 

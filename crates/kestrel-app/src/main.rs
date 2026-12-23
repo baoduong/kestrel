@@ -24,8 +24,8 @@ use kestrel_platform::{clipboard, datetime, focus, insertion, permissions};
 use kestrel_store::Store;
 use kestrel_ui::confirm::{Confirmation, Outcome as Answer};
 use kestrel_ui::panel::Panel;
+use kestrel_ui::results::{FileEmptyState, empty_state_for_query, empty_state_for_scope};
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
-use kestrel_ui::results::{empty_state_for_query, empty_state_for_scope};
 use kestrel_ui::runloop;
 use kestrel_ui::search::{Command, QueryField};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
@@ -179,7 +179,9 @@ fn main() {
             continue;
         }
 
-        if surface.field.take_dirty() {
+        // take_dirty runs first so the flag always clears; a gathering
+        // index redraws on its own because no keystroke is coming.
+        if surface.field.take_dirty() || surface.gathering {
             surface.refresh(&catalog, store.as_deref());
         }
 
@@ -589,6 +591,15 @@ struct Surface {
     /// Present only while file search is the active mode, which is what
     /// keeps file matches out of the default query (FR-013).
     files: Option<FileSearch>,
+    /// Whether the index is still gathering, which is the only reason to
+    /// redraw without a keystroke: the answer arrives on its own time.
+    gathering: bool,
+    /// The text the index is currently answering.
+    ///
+    /// Polling must not re-send it: `set_query` retires the running query
+    /// and starts another, so a poll that re-sent would restart gathering
+    /// every tick and never finish.
+    file_query: String,
 }
 
 impl Surface {
@@ -606,6 +617,8 @@ impl Surface {
             awaiting_extension: false,
             preferences: None,
             files: None,
+            gathering: false,
+            file_query: String::new(),
         }
     }
 
@@ -625,6 +638,8 @@ impl Surface {
         self.awaiting = None;
         self.awaiting_extension = false;
         self.files = None;
+        self.gathering = false;
+        self.file_query.clear();
     }
 
     /// Runs every key pressed since the last turn.
@@ -720,6 +735,7 @@ impl Surface {
         };
 
         self.files = Some(FileSearch::new(&scope));
+        self.file_query.clear();
         self.shown.clear();
         self.field.clear();
         let _ = self.field.take_dirty();
@@ -733,24 +749,37 @@ impl Surface {
         };
         let query = self.field.query();
         if query.is_empty() {
+            self.gathering = false;
             self.shown.clear();
             self.show_message("Type to search files");
             return;
         }
 
-        let outcome = files
-            .set_query(&query)
-            .map(|()| files.results(FILE_RESULT_LIMIT));
+        // Only a changed query goes to the index; a poll just reads what
+        // the running one has gathered so far.
+        let sent = if query == self.file_query {
+            Ok(())
+        } else {
+            let sent = files.set_query(&query);
+            self.file_query.clone_from(&query);
+            sent
+        };
+        let outcome = sent.map(|()| files.results(FILE_RESULT_LIMIT));
         let outcome = match outcome.as_ref() {
             Ok(results) => Ok(results),
             Err(error) => Err(*error),
         };
 
         if let Some(state) = empty_state_for_query(outcome) {
+            // Gathering finishes on the index's schedule, not the typist's,
+            // so this is the one state that must be polled again without a
+            // keystroke to prompt it.
+            self.gathering = matches!(state, FileEmptyState::Gathering);
             self.shown.clear();
             self.show_message(state.headline());
             return;
         }
+        self.gathering = false;
 
         let Ok(FileResults::Matches(paths)) = outcome else {
             return;

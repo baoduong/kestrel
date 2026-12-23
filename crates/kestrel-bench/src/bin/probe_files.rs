@@ -6,6 +6,10 @@
 //! already shipped three green results that proved less than they looked.
 //!
 //! Run it with a word that appears in a file name under the home directory.
+//! `--resend` re-sends the query on every poll, which is what the launcher
+//! did at first: `set_query` retires the running query and starts another,
+//! so gathering restarts every tick and never finishes. It should time out
+//! while the default mode succeeds.
 
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
@@ -18,8 +22,12 @@ const DEADLINE: Duration = Duration::from_secs(5);
 
 fn main() {
     let mtm = MainThreadMarker::new().expect("probes run on the main thread");
-    let needle = std::env::args()
-        .nth(1)
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let resend = args.iter().any(|arg| arg == "--resend");
+    let needle = args
+        .iter()
+        .find(|arg| !arg.starts_with("--"))
+        .cloned()
         .unwrap_or_else(|| "kestrel".to_owned());
 
     let home = std::env::home_dir().expect("a home directory");
@@ -47,6 +55,10 @@ fn main() {
         match search.results(LIMIT) {
             FileResults::Gathering if started.elapsed() < DEADLINE => {
                 kestrel_ui::runloop::pump_until(mtm, Duration::from_millis(50));
+                if resend && search.set_query(&needle).is_err() {
+                    println!("query  FAIL  re-send refused");
+                    std::process::exit(1);
+                }
             }
             other => break other,
         }
@@ -72,6 +84,9 @@ fn main() {
         }
         FileResults::Gathering => {
             println!("result FAIL  still gathering after {DEADLINE:?}");
+            if resend {
+                println!("             which is the bug: every poll restarted the query");
+            }
             std::process::exit(1);
         }
         FileResults::Idle => {
