@@ -414,8 +414,10 @@ stories are built is a rewrite, not a refactor.
     - 6a/6b extensions — PASS. All three reference extensions run and answer.
     - 6d isolation conformance harness — PASS (3 + 1).
     - 6f secrets never land on disk — PASS, the sweep stays inside its own service.
-    - 7a Principle I — PASS. No `URLSession`, `reqwest`, `TcpStream`, `WKWebView` or `UdpSocket`
-      anywhere in the sources.
+    - 7a Principle I — PASS twice. No `URLSession`, `reqwest`, `TcpStream`, `WKWebView` or
+      `UdpSocket` anywhere in the sources, and at runtime `lsof -i -a -p <pid>` against the
+      installed app with no extensions installed printed nothing, which is the condition
+      quickstart 7a names.
     - 7b budgets — PASS, `budgets.sh` exits 0.
     - 7e build hygiene — PASS. `check.sh` exits 0, 254 tests, no `#[allow]`, no `#[ignore]`.
     - Previously measured and still standing: 1g panel latency p95 0.73ms, 1h idle 0.545% of one
