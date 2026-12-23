@@ -31,6 +31,16 @@ security find-identity -v -p codesigning   # confirm an identity exists
 
 ## Build and run
 
+Installing is `./scripts/install.sh`. It builds, signs, replaces
+`/Applications/Kestrel.app`, re-registers the bundle with LaunchServices and
+launches it.
+
+That last step is not ceremony. Replacing a bundle in place leaves
+LaunchServices pointing at the bundle it last saw, and `open` then fails with
+`_LSOpenURLsWithCompletionHandler() failed with error -600` — which says
+`procNotFound` and means nothing anyone can act on. The binary is fine;
+running it directly works. It looks like a broken build and is a stale index.
+
 ```bash
 cargo build --workspace                 # debug
 cargo build --workspace --release       # release; use this for any latency measurement
