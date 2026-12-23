@@ -12,11 +12,11 @@ workspace = true
 
 [dependencies]
 global-hotkey = "0.11"
-kestrel-core = { version = "0.1.0", path = "../kestrel-core" }
-kestrel-ext = { version = "0.1.0", path = "../kestrel-ext" }
-kestrel-platform = { version = "0.1.0", path = "../kestrel-platform" }
-kestrel-store = { version = "0.1.0", path = "../kestrel-store" }
-kestrel-ui = { version = "0.1.0", path = "../kestrel-ui" }
+kestrel-core = { version = "0.2.0", path = "../kestrel-core" }
+kestrel-ext = { version = "0.2.0", path = "../kestrel-ext" }
+kestrel-platform = { version = "0.2.0", path = "../kestrel-platform" }
+kestrel-store = { version = "0.2.0", path = "../kestrel-store" }
+kestrel-ui = { version = "0.2.0", path = "../kestrel-ui" }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSView", "NSResponder"] }
 objc2-foundation = "0.3"
