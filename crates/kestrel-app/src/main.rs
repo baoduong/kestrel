@@ -16,6 +16,7 @@ use kestrel_platform::apps::{self, App};
 use kestrel_platform::expansion::{self, Outcome};
 use kestrel_platform::hotkey::{Action, Binding, Hotkeys};
 use kestrel_platform::instance::Instance;
+use kestrel_platform::spotlight::{FileResults, FileSearch, SearchError, SearchScope};
 use kestrel_platform::system;
 use kestrel_platform::watch::AppWatcher;
 use kestrel_platform::windows::{self, Frame};
@@ -24,6 +25,7 @@ use kestrel_store::Store;
 use kestrel_ui::confirm::{Confirmation, Outcome as Answer};
 use kestrel_ui::panel::Panel;
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
+use kestrel_ui::results::{empty_state_for_query, empty_state_for_scope};
 use kestrel_ui::runloop;
 use kestrel_ui::search::{Command, QueryField};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
@@ -253,13 +255,26 @@ impl Catalog {
 /// so it cannot be an `ItemId` and cannot be ranked. It is prepended instead,
 /// which is also why it always lands on row 0 and starts selected.
 enum Hit {
-    Calculation { plain: String },
+    Calculation {
+        plain: String,
+    },
     Application(ItemId),
-    Snippet { id: String },
+    Snippet {
+        id: String,
+    },
     SystemCommand(system::Command),
-    Quicklink { id: String },
-    ExtensionCommand { ext: String, cmd: String },
+    Quicklink {
+        id: String,
+    },
+    ExtensionCommand {
+        ext: String,
+        cmd: String,
+    },
     Preferences,
+    /// Enters file search, which is a mode rather than a result.
+    SearchFiles,
+    /// A file match, carrying the path that opens it.
+    File(String),
 }
 
 /// The id the preferences entry carries in the corpus.
@@ -269,6 +284,16 @@ enum Hit {
 /// opened — including the start-at-login switch that the 14-day trial
 /// depends on.
 const PREFERENCES_ID: &str = "preferences";
+
+/// The id the file-search entry carries in the corpus.
+///
+/// FR-013 wants file search behind an explicit mode so its results never
+/// crowd out applications and commands. Entering it through a command
+/// keeps one query field doing one job at a time.
+const SEARCH_FILES_ID: &str = "search-files";
+
+/// How many file matches a single query shows.
+const FILE_RESULT_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(20).unwrap();
 
 /// What activating a row asked for.
 enum Activation {
@@ -284,6 +309,8 @@ enum Activation {
     RunExtension { ext: String, cmd: String },
     /// The preferences window, which is the only way to reach any setting.
     OpenPreferences,
+    /// Switches the panel into file search (FR-013).
+    EnterFileSearch,
 }
 
 fn items(
@@ -312,6 +339,16 @@ fn items(
             source: ItemSource::Application,
             actions: vec![Action::Open],
         });
+
+    let file_search = std::iter::once(SearchableItem {
+        id: ItemId::Command(SEARCH_FILES_ID.to_owned()),
+        title: "Search Files".to_owned(),
+        subtitle: Some("Kestrel".to_owned()),
+        keywords: vec!["find".to_owned(), "file".to_owned(), "spotlight".to_owned()],
+        icon: IconRef::SystemSymbol("doc.text.magnifyingglass".into()),
+        source: ItemSource::System,
+        actions: Vec::new(),
+    });
 
     let preferences = std::iter::once(SearchableItem {
         id: ItemId::Command(PREFERENCES_ID.to_owned()),
@@ -370,6 +407,7 @@ fn items(
         .chain(links)
         .chain(extension_commands)
         .chain(preferences)
+        .chain(file_search)
         .collect()
 }
 
@@ -548,6 +586,9 @@ struct Surface {
     /// Built the first time it is asked for: it needs the store, and most
     /// sessions never open it.
     preferences: Option<kestrel_ui::preferences::PreferencesWindow>,
+    /// Present only while file search is the active mode, which is what
+    /// keeps file matches out of the default query (FR-013).
+    files: Option<FileSearch>,
 }
 
 impl Surface {
@@ -564,6 +605,7 @@ impl Surface {
             awaiting: None,
             awaiting_extension: false,
             preferences: None,
+            files: None,
         }
     }
 
@@ -582,6 +624,7 @@ impl Surface {
         self.gate = None;
         self.awaiting = None;
         self.awaiting_extension = false;
+        self.files = None;
     }
 
     /// Runs every key pressed since the last turn.
@@ -615,6 +658,23 @@ impl Surface {
                 continue;
             }
 
+            // File search has its own query meaning, so text goes to the
+            // index rather than the corpus until Escape leaves the mode.
+            if self.files.is_some() {
+                match command {
+                    Command::MoveDown => self.list.move_down(),
+                    Command::MoveUp => self.list.move_up(),
+                    Command::Dismiss => self.dismiss(),
+                    // Opening a file finishes the mode, and nothing a file
+                    // row returns asks to stay.
+                    Command::Activate => {
+                        let _ = self.activate(catalog, store);
+                        self.dismiss();
+                    }
+                }
+                continue;
+            }
+
             match command {
                 Command::MoveDown => self.list.move_down(),
                 Command::MoveUp => self.list.move_up(),
@@ -634,9 +694,81 @@ impl Surface {
                         self.open_preferences(store);
                         self.dismiss();
                     }
+                    Activation::EnterFileSearch => self.enter_file_search(),
                 },
             }
         }
+    }
+
+    /// Switches the panel into file search, scoped to the owner's home.
+    ///
+    /// A scope that cannot be probed is reported here rather than on every
+    /// keystroke, because the answer will not change while the panel is up.
+    fn enter_file_search(&mut self) {
+        let home = std::env::home_dir();
+        let probed = home
+            .as_deref()
+            .ok_or(SearchError::InvalidScope)
+            .and_then(SearchScope::probe);
+        let scope = match probed {
+            Ok(scope) => scope,
+            Err(error) => {
+                let state = empty_state_for_scope(error);
+                self.show_message(state.headline());
+                return;
+            }
+        };
+
+        self.files = Some(FileSearch::new(&scope));
+        self.shown.clear();
+        self.field.clear();
+        let _ = self.field.take_dirty();
+        self.show_message("Type to search files");
+    }
+
+    /// Rebuilds the rows from the file index for the current query.
+    fn refresh_files(&mut self) {
+        let Some(files) = self.files.as_mut() else {
+            return;
+        };
+        let query = self.field.query();
+        if query.is_empty() {
+            self.shown.clear();
+            self.show_message("Type to search files");
+            return;
+        }
+
+        let outcome = files
+            .set_query(&query)
+            .map(|()| files.results(FILE_RESULT_LIMIT));
+        let outcome = match outcome.as_ref() {
+            Ok(results) => Ok(results),
+            Err(error) => Err(*error),
+        };
+
+        if let Some(state) = empty_state_for_query(outcome) {
+            self.shown.clear();
+            self.show_message(state.headline());
+            return;
+        }
+
+        let Ok(FileResults::Matches(paths)) = outcome else {
+            return;
+        };
+        let rows: Vec<Row> = paths
+            .iter()
+            .map(|path| Row {
+                title: file_label(path),
+                subtitle: Some(path.to_string_lossy().into_owned()),
+                highlights: Vec::new(),
+                icon_path: None,
+            })
+            .collect();
+        self.shown = paths
+            .iter()
+            .map(|path| Hit::File(path.to_string_lossy().into_owned()))
+            .collect();
+        self.list.set_rows(&rows);
     }
 
     /// Shows the preferences window, building it on first use.
@@ -763,6 +895,11 @@ impl Surface {
     fn refresh(&mut self, catalog: &Catalog, store: Option<&Store>) {
         const MAX_CATCHUP: usize = 4;
 
+        if self.files.is_some() {
+            self.refresh_files();
+            return;
+        }
+
         for _ in 0..MAX_CATCHUP {
             let rendered = render(
                 &mut self.matcher,
@@ -803,6 +940,17 @@ impl Surface {
                 return Activation::Done;
             }
             Hit::Preferences => return Activation::OpenPreferences,
+            Hit::SearchFiles => return Activation::EnterFileSearch,
+            Hit::File(path) => {
+                if let Err(error) = apps::open_destination(path, None) {
+                    eprintln!("kestrel: {error}");
+                    logging::record(&logging::Event::FeatureFailure(
+                        logging::Feature::Search,
+                        std::io::ErrorKind::Other,
+                    ));
+                }
+                return Activation::Done;
+            }
             Hit::ExtensionCommand { ext, cmd } => {
                 return Activation::RunExtension {
                     ext: ext.clone(),
@@ -859,17 +1007,34 @@ impl Surface {
     }
 }
 
-/// The row for the preferences entry, or nothing for any other item.
-fn preferences_row(id: &ItemId, indices: &[u32]) -> Option<Row> {
-    match id {
-        ItemId::Command(command) if command == PREFERENCES_ID => Some(Row {
-            title: "Preferences".to_owned(),
+/// The name a file shows, falling back to the whole path when it has none.
+fn file_label(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(
+        || path.to_string_lossy().into_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// The row for an entry that opens a mode or window rather than running
+/// something, or nothing for any other item.
+fn mode_row(id: &ItemId, indices: &[u32]) -> Option<(Row, Hit)> {
+    let ItemId::Command(command) = id else {
+        return None;
+    };
+    let (title, hit) = match command.as_str() {
+        PREFERENCES_ID => ("Preferences", Hit::Preferences),
+        SEARCH_FILES_ID => ("Search Files", Hit::SearchFiles),
+        _ => return None,
+    };
+    Some((
+        Row {
+            title: title.to_owned(),
             subtitle: Some("Kestrel".to_owned()),
             highlights: indices.to_vec(),
             icon_path: None,
-        }),
-        _ => None,
-    }
+        },
+        hit,
+    ))
 }
 
 /// The row for an extension command, attributed to the extension that
@@ -972,9 +1137,9 @@ fn render(
             continue;
         }
 
-        if let Some(row) = preferences_row(&result.item_id, &result.indices) {
+        if let Some((row, hit)) = mode_row(&result.item_id, &result.indices) {
             rows.push(row);
-            shown.push(Hit::Preferences);
+            shown.push(hit);
             continue;
         }
 
@@ -1590,7 +1755,28 @@ mod tests {
             found.keywords.iter().any(|k| k == "settings"),
             "someone looking for settings should find it"
         );
-        assert!(preferences_row(&found.id, &[]).is_some());
+        assert!(matches!(
+            mode_row(&found.id, &[]),
+            Some((_, Hit::Preferences))
+        ));
+    }
+
+    #[test]
+    fn file_search_is_reachable_from_search() {
+        // FR-013 wants file search explicitly invoked. Everything behind it
+        // — MDQuery, scope probing, the empty states — was written and had
+        // no caller, so no query could reach a file.
+        let built = items(&[], &[], &[], &[], &Exclusions::default());
+        let found = built
+            .iter()
+            .find(|item| matches!(&item.id, ItemId::Command(id) if id == SEARCH_FILES_ID))
+            .expect("file search should be searchable");
+
+        assert_eq!(found.title, "Search Files");
+        assert!(matches!(
+            mode_row(&found.id, &[]),
+            Some((_, Hit::SearchFiles))
+        ));
     }
 
     #[test]
