@@ -149,6 +149,42 @@ impl ResultList {
         self.paint_selection();
     }
 
+    /// Lays an extension's answer across the rows so it can be read.
+    ///
+    /// A row is a result, and a result is one line — right until an
+    /// extension answers with a sentence. Put through the usual path the
+    /// translation of a long sentence arrived truncated at the width of a
+    /// title column, which is the one thing the owner must be able to read
+    /// before deciding whether to paste it.
+    ///
+    /// Wrapped at word boundaries into the full panel width, and silently
+    /// cut after the last row: the whole answer is still on the pasteboard
+    /// and in the selection, and a scrolling result list is a different
+    /// feature.
+    pub fn set_answer(&mut self, answer: &str) {
+        const CHARS_PER_ROW: usize = 76;
+
+        self.shown = 0;
+        self.selected = 0;
+        self.indent_titles(false);
+        for title in &self.titles {
+            let frame = title.frame();
+            title.setFrameSize(NSSize::new(
+                self.container.frame().size.width - PADDING * 2.0,
+                frame.size.height,
+            ));
+        }
+
+        let lines = wrap(answer, CHARS_PER_ROW);
+        for index in 0..VISIBLE_ROWS {
+            self.icons[index].setImage(None);
+            self.subtitles[index].setStringValue(&NSString::from_str(""));
+            let line = lines.get(index).map_or("", String::as_str);
+            self.titles[index].setStringValue(&NSString::from_str(line));
+        }
+        self.paint_selection();
+    }
+
     /// Shows one of the four file-search empty states (T137), two lines:
     /// what is going on, then what to do about it. `set_message` collapses
     /// to one line because the generic FR-008 empty state has one answer
@@ -237,6 +273,38 @@ impl ResultList {
     }
 }
 
+/// Breaks text into lines of at most `width` characters, at spaces where
+/// there is one and mid-word only when a single word is longer than a line.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate =
+                line.chars().count() + usize::from(!line.is_empty()) + word.chars().count();
+            if !line.is_empty() && candidate > width {
+                lines.push(std::mem::take(&mut line));
+            }
+            if word.chars().count() > width {
+                // One unbroken word longer than a row: cut it rather than
+                // let it push everything after it off the end.
+                for chunk in word.chars().collect::<Vec<_>>().chunks(width) {
+                    lines.push(chunk.iter().collect());
+                }
+                continue;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 /// Builds the title with matched characters drawn in the accent colour.
 ///
 /// Positions arrive as grapheme offsets but `NSAttributedString` ranges are in
@@ -274,8 +342,22 @@ fn highlighted(title: &str, positions: &[u32]) -> Retained<NSAttributedString> {
 
 fn icon_for(path: Option<&str>) -> Option<Retained<objc2_app_kit::NSImage>> {
     let path = path?;
+    let path = NSString::from_str(path);
+
+    // An image file is meant to be shown, not represented. `iconForFile`
+    // answers for anything, which is why it is the fallback and not the
+    // first try: handed a PNG it returns the icon macOS uses for PNG
+    // documents, so every extension declaring one would show the same
+    // picture of a file.
+    if let Some(image) = objc2_app_kit::NSImage::initWithContentsOfFile(
+        <objc2_app_kit::NSImage as objc2::AllocAnyThread>::alloc(),
+        &path,
+    ) {
+        return Some(image);
+    }
+
     let workspace = NSWorkspace::sharedWorkspace();
-    Some(workspace.iconForFile(&NSString::from_str(path)))
+    Some(workspace.iconForFile(&path))
 }
 
 fn label(
@@ -302,4 +384,42 @@ fn label(
     field.setUsesSingleLineMode(true);
     field.setLineBreakMode(truncation);
     field
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap;
+
+    #[test]
+    fn an_answer_wraps_at_words_and_keeps_every_one() {
+        // A long translation arrived cut at the width of a title column,
+        // which is the one thing the owner must read before pasting it.
+        let answer = "Điều này là dự kiến. Thành phần Hydraulic là một phần của \
+                      hệ thống và nó cần được kiểm tra lại trước khi chạy.";
+        let lines = wrap(answer, 30);
+
+        assert!(
+            lines.len() > 1,
+            "a long answer must occupy more than one line"
+        );
+        for line in &lines {
+            assert!(
+                line.chars().count() <= 30,
+                "{line:?} is wider than the row it goes in"
+            );
+        }
+        let rejoined = lines.join(" ");
+        for word in answer.split_whitespace() {
+            assert!(rejoined.contains(word), "{word:?} was lost in wrapping");
+        }
+    }
+
+    #[test]
+    fn a_word_longer_than_a_row_is_cut_rather_than_overflowing() {
+        // Otherwise one unbroken token pushes the rest of the answer off
+        // the end, which hides more than it shows.
+        let lines = wrap(&"x".repeat(25), 10);
+        assert_eq!(lines.len(), 3);
+        assert!(lines.iter().all(|line| line.chars().count() <= 10));
+    }
 }

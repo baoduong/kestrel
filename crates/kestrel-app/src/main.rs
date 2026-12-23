@@ -1073,7 +1073,8 @@ impl Surface {
             Effect::OpenPath { path } => self.open_destination(command, path),
             Effect::ShowMessage { message } => {
                 self.answer = Some(message.clone());
-                self.show_message(message);
+                self.shown.clear();
+                self.list.set_answer(message);
                 self.panel.set_answering(true);
                 self.panel
                     .set_footer("⌘V  replace the selection          ⌘C  copy");
@@ -1374,7 +1375,13 @@ fn extension_row(catalog: &Catalog, id: &ItemId, indices: &[u32]) -> Option<(Row
             // provides.
             subtitle: Some(installed.manifest.name.clone()),
             highlights: indices.to_vec(),
-            icon_path: None,
+            // The manifest has declared an icon since US6 and nothing read
+            // it, so every extension command showed the same blank gutter.
+            icon_path: installed
+                .manifest
+                .icon
+                .as_ref()
+                .map(|icon| installed.root.join(icon).to_string_lossy().into_owned()),
         },
         Hit::ExtensionCommand {
             ext: ext.clone(),

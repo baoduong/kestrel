@@ -4,6 +4,7 @@ name = "OpenRouter"
 version = "1.0.0"
 description = "Translate and rewrite text through any OpenRouter model"
 homepage = "https://openrouter.ai"
+icon = "icon.png"
 executable = "bin/openrouter"
 
 # An LLM round trip does not fit the 2000ms default, and 30000 is the
@@ -46,3 +47,17 @@ title = "Translate Vietnamese into"
 description = "The language Vietnamese is translated into. English goes to Vietnamese either way."
 type = "string"
 default = "English"
+
+[[preferences]]
+id = "translate_prompt"
+title = "Translate system prompt"
+description = "How the model is told to translate. {target} is replaced with the language above."
+type = "string"
+default = "You are a translator between Vietnamese and {target}. Detect which language the text is in and translate it into the other one. Keep the register and tone of the original. Reply with the translation alone: no quotes, no explanation, no preamble."
+
+[[preferences]]
+id = "rewrite_prompt"
+title = "Rewrite system prompt"
+description = "How the model is told to rewrite."
+type = "string"
+default = "Rewrite the text as clear, natural, grammatical English. Keep the author's meaning and register; do not add or remove information. Reply with the rewritten text alone: no quotes, no explanation, no preamble."

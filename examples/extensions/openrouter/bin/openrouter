@@ -26,7 +26,10 @@ COMMANDS = {
     "rewrite": "rewrite",
 }
 
-PROMPTS = {
+# Only used when the matching preference is empty. The manifest carries the
+# same words as its default, so the owner edits a filled-in prompt rather
+# than guessing what the blank one said.
+FALLBACK_PROMPTS = {
     "translate": (
         "You are a translator between Vietnamese and {target}. Detect which "
         "language the text is in and translate it into the other one. Keep "
@@ -40,6 +43,22 @@ PROMPTS = {
         "preamble."
     ),
 }
+
+
+def system_prompt(kind, prefs):
+    """The owner's prompt if they have set one, otherwise the default.
+
+    Read every run, so editing it in Preferences takes effect on the next
+    command rather than on the next restart.
+    """
+    written = (prefs.get(f"{kind}_prompt") or "").strip()
+    template = written or FALLBACK_PROMPTS[kind]
+    target = (prefs.get("target_language") or "").strip() or "English"
+    try:
+        return template.format(target=target)
+    except (KeyError, IndexError):
+        # A prompt with a stray brace is the owner's text, not a crash.
+        return template
 
 
 def send(message):
@@ -138,7 +157,7 @@ def run_command(request_id, command, query, prefs):
         )
         return
 
-    system = PROMPTS[COMMANDS[command]].format(target=prefs.get("target_language") or "English")
+    system = system_prompt(COMMANDS[command], prefs)
 
     try:
         answer = ask(model, api_key, system, query)
