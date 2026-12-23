@@ -76,6 +76,52 @@ stories are built is a rewrite, not a refactor.
   - The protocol contract documented one effect by example and named the other six. It now gives
     every kind its fields, which is SC-012 gap 12 from D-29 closed.
 
+- [X] T151 **Found 2026-12-23 while writing the first real extension.** Pass an extension its
+  declared preferences. `initialize` carried `BTreeMap::new()` — an empty map — so a preference
+  could be declared, prompted for, written to the database or the Keychain, and still reach
+  nobody. Resolved on the main thread because the store lives there, with a secret read once
+  rather than sent as a key to look up. Pinned end to end by an extension that reports the value
+  it was handed. *(Fifteenth instance.)*
+
+- [X] T152 **Found the same hour.** Supply a preference value at all. `extension_install.rs` had
+  `submit_secret`, `missing_required_preferences` and `has_stored_value`, and nothing called any
+  of them, so an extension declaring a required API key could never be told one. Two ways now:
+  `kestrel extension set --id --key --value`, and a popup, field and Save in the Extensions tab.
+  A secret goes to the Keychain and a public value to the database, chosen from the manifest's
+  declared type rather than from anything the owner has to get right. Verified on the real store:
+  the value round-trips, the key lands in the Keychain, and grepping the application support
+  directory for it finds nothing. *(Sixteenth.)*
+
+- [X] T153 **The owner's design, 2026-12-23.** Act on the selection rather than on retyped text.
+  Select anywhere, summon, run the command, read the answer, then decide: Cmd-V replaces the
+  selection, Cmd-C copies. `focus::selected_text` reads `AXSelectedText` through Accessibility
+  rather than sending Cmd-C and reading what lands, which would destroy whatever the owner had
+  copied. Captured at summon, not at activation, because by activation the panel has been typed
+  into and the application underneath may have lost its selection. `verify_selection` drives
+  TextEdit through AppleScript and compares exactly.
+  - Cmd-C and Cmd-V are claimed by the panel's `performKeyEquivalent` and only while an answer is
+    on screen; otherwise the field editor keeps them, which is right everywhere else.
+  - `replace_selection` waits for the frontmost process to stop being this one before pasting.
+    `orderOut` returns before the window server moves focus, so an immediate paste landed in the
+    panel on its way out. Unverifiable by probe — a CLI binary is not an application the window
+    server gives focus to — and confirmed by the owner instead.
+
+- [X] T154 **Found 2026-12-23 by audit.** Show an extension's icon. `manifest.icon` has been
+  declared and validated since US6 and nothing read it. `icon_for` also had to stop asking
+  `iconForFile` first: handed a PNG it answers with the icon macOS uses for PNG documents, so
+  every extension declaring one would have shown the same picture of a file. *(Nineteenth.)*
+
+- [X] T155 **Found 2026-12-23 by the owner.** No text field in the application could paste.
+  Kestrel is `LSUIElement`, so it draws no menu bar, and AppKit matches Cmd-V against the main
+  menu's key equivalents before walking the responder chain. With no main menu there was nowhere
+  for that match to happen — true since the first commit, in the search field as much as in
+  Preferences. The menu built for it is never drawn. *(Seventeenth.)*
+
+- [X] T156 Reaching the owner's installed copy. `rm -rf` plus `cp` leaves LaunchServices pointing
+  at a bundle that no longer exists and `open` fails with `error -600`, which says `procNotFound`
+  and reads as a broken build. `scripts/install.sh` builds, signs, stops the running copy,
+  replaces the bundle, re-registers it, launches it and checks it is actually running.
+
 - [ ] T149 **Found 2026-12-23 by audit; no task owned this.** Run an extension result's own action
   (spec US1 line 50: "that result's primary action runs"). The whole mechanism exists and nothing
   reaches it: `kestrel-ext` defines `Action { id, title, primary }`, `Item::primary_action()` picks
