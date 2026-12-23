@@ -774,7 +774,7 @@ impl Surface {
                             self.dismiss();
                         }
                     }
-                    Command::Dismiss => self.dismiss(),
+                    Command::Dismiss => self.escape(catalog, store.map(AsRef::as_ref)),
                     // An argument is being typed; there is no answer yet
                     // for Cmd-C or Cmd-V to act on.
                     Command::MoveUp
@@ -792,7 +792,10 @@ impl Surface {
                 match command {
                     Command::MoveDown => self.list.move_down(),
                     Command::MoveUp => self.list.move_up(),
-                    Command::Dismiss => self.dismiss(),
+                    // Clearing first here too: a mistyped filename is the
+                    // common case, and leaving file search to retype one is
+                    // two keys and a mode change for nothing.
+                    Command::Dismiss => self.escape(catalog, store.map(AsRef::as_ref)),
                     // Opening a file finishes the mode, and nothing a file
                     // row returns asks to stay.
                     Command::Activate => {
@@ -813,7 +816,7 @@ impl Surface {
                     self.list.move_up();
                     self.update_footer(store.map(AsRef::as_ref));
                 }
-                Command::Dismiss => self.dismiss(),
+                Command::Dismiss => self.escape(catalog, store.map(AsRef::as_ref)),
                 Command::CopyAnswer => {
                     if let Some(answer) = self.answer.clone() {
                         clipboard::write_text(&answer);
@@ -1083,6 +1086,22 @@ impl Surface {
             .collect();
         self.shown = (0..rows.len()).map(|_| Hit::ExtensionItem).collect();
         self.list.set_rows(&rows);
+    }
+
+    /// Escape clears what was typed; a second Escape closes the panel.
+    ///
+    /// One key doing two things in sequence beats two keys doing one each:
+    /// the owner who mistyped wants the query gone, the owner who is
+    /// finished wants the panel gone, and which one they are is answered by
+    /// whether anything is typed.
+    fn escape(&mut self, catalog: &Catalog, store: Option<&Store>) {
+        if self.field.query().is_empty() {
+            self.dismiss();
+            return;
+        }
+        self.field.clear();
+        let _ = self.field.take_dirty();
+        self.refresh(catalog, store);
     }
 
     /// Says what Cmd-Return would do to the row under the selection.
