@@ -277,6 +277,9 @@ enum Hit {
     SearchFiles,
     /// A file match, carrying the path that opens it.
     File(String),
+    /// A result an extension returned. Its own actions cannot run yet
+    /// (T149); what matters here is that it is not some other item's hit.
+    ExtensionItem,
 }
 
 /// The id the preferences entry carries in the corpus.
@@ -873,6 +876,12 @@ impl Surface {
                         icon_path: None,
                     })
                     .collect();
+                // One hit per visible row. Without these the rows on screen
+                // and the hits behind them disagreed, and Return on the
+                // second result ran whatever had been second in the query
+                // that launched the command. Returning an item's own action
+                // needs the protocol's action.run, which is T149.
+                self.shown = (0..rows.len()).map(|_| Hit::ExtensionItem).collect();
                 self.list.set_rows(&rows);
             }
             // FR-047 asks for an actionable error rather than silence; the
@@ -884,7 +893,12 @@ impl Surface {
     }
 
     /// Replaces the rows with a single line of text.
+    ///
+    /// The hits go with them. A message occupies row zero and stays
+    /// selectable, so leaving the previous query's hits in place meant
+    /// Return on "Running Hello…" activated whatever had been first before.
     fn show_message(&mut self, message: &str) {
+        self.shown.clear();
         self.list.set_rows(&[Row {
             title: message.to_owned(),
             subtitle: None,
@@ -1012,7 +1026,9 @@ impl Surface {
                 };
             }
             Hit::Application(ItemId::App(bundle_id)) => bundle_id,
-            Hit::Application(_) => return Activation::Done,
+            // An extension's result has no action to run yet (T149), and an
+            // application hit that carries no bundle id has nothing to launch.
+            Hit::ExtensionItem | Hit::Application(_) => return Activation::Done,
         };
         let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
             return Activation::Done;
