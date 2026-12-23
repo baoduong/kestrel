@@ -356,6 +356,28 @@ Worth naming plainly: this is the fourth green result in this project that prove
 looked, and the first one I built myself to prevent exactly that. Testing the API is not testing
 the caller.
 
+### D-24: Spotlight hides what the app may not read, and the panel called it "no matches"
+
+File search found `~/keys/shoplive-release.keystore` and reported "No files match this search"
+for `~/Downloads/shoplive-1212.txt`, a file that is plainly there. `probe_files` found it every
+time, because a probe launched from a terminal searches with the terminal's access.
+
+Spotlight filters results by the caller's permission. `Info.plist` declared no folder usage
+strings, so macOS never asked for Downloads, Desktop or Documents, and the index returned nothing
+for all three. Nothing failed; the count was simply zero.
+
+Two separate wrongs. The app could not ask: fixed by declaring the three usage descriptions, which
+is what makes macOS prompt at all. And the app lied about why: zero hits and a locked folder are
+indistinguishable from inside the query, so an empty result now checks whether those folders can
+be read and names the ones that cannot.
+
+The hypothesis was tested before it was believed. The first guess — that the poll immediately
+after `set_query` claimed the gathering had finished — was wrong, and `probe_files` printing the
+state of that first poll said so: it is `Gathering` every time. The second guess, that sending a
+query per keystroke corrupted the last one, was also wrong; `--type` reproduces the keystrokes and
+still finds the file. What the probe cannot reproduce is its own privileges, which is the one
+difference that mattered.
+
 **S-04 scoreboard**: secure field, terminal and standard field measured; the Telex session still
 owed. Both of those need a second application the probe cannot focus for itself.
 

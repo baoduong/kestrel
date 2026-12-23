@@ -49,6 +49,29 @@ pub enum FileResults {
     Matches(Vec<PathBuf>),
 }
 
+/// The TCC-protected folders under the home directory that cannot be read.
+///
+/// Spotlight filters results by the caller's access, so an app without
+/// permission gets zero hits for files that plainly exist. Reporting "no
+/// matches" there states something false; naming the folder tells the
+/// owner what to grant.
+#[must_use]
+pub fn unreadable_folders() -> Vec<&'static str> {
+    const PROTECTED: [&str; 3] = ["Downloads", "Desktop", "Documents"];
+
+    let Some(home) = std::env::home_dir() else {
+        return Vec::new();
+    };
+    PROTECTED
+        .into_iter()
+        .filter(|name| {
+            let path = home.join(name);
+            // A folder that is not there cannot be the reason for a miss.
+            path.is_dir() && std::fs::read_dir(&path).is_err()
+        })
+        .collect()
+}
+
 fn expression(input: &str) -> Result<String, SearchError> {
     if input.contains('\0') {
         return Err(SearchError::InvalidQuery);

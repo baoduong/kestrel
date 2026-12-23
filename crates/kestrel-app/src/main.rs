@@ -16,7 +16,7 @@ use kestrel_platform::apps::{self, App};
 use kestrel_platform::expansion::{self, Outcome};
 use kestrel_platform::hotkey::{Action, Binding, Hotkeys};
 use kestrel_platform::instance::Instance;
-use kestrel_platform::spotlight::{FileResults, FileSearch, SearchError, SearchScope};
+use kestrel_platform::spotlight::{self, FileResults, FileSearch, SearchError, SearchScope};
 use kestrel_platform::system;
 use kestrel_platform::watch::AppWatcher;
 use kestrel_platform::windows::{self, Frame};
@@ -776,7 +776,7 @@ impl Surface {
             // keystroke to prompt it.
             self.gathering = matches!(state, FileEmptyState::Gathering);
             self.shown.clear();
-            self.show_message(state.headline());
+            self.show_message(&file_message(state));
             return;
         }
         self.gathering = false;
@@ -1034,6 +1034,25 @@ impl Surface {
 
         Activation::Done
     }
+}
+
+/// What an empty file search says.
+///
+/// Spotlight hides results the caller may not read, so a locked folder and
+/// a genuine miss look identical from here. Naming the folders turns a
+/// false "no matches" into something the owner can act on.
+fn file_message(state: FileEmptyState) -> String {
+    if !matches!(state, FileEmptyState::NoMatches) {
+        return state.headline().to_owned();
+    }
+    let locked = spotlight::unreadable_folders();
+    if locked.is_empty() {
+        return state.headline().to_owned();
+    }
+    format!(
+        "No matches Kestrel can see — it cannot read {}",
+        locked.join(", ")
+    )
 }
 
 /// The name a file shows, falling back to the whole path when it has none.

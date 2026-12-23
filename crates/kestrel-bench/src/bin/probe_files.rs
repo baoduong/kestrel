@@ -41,11 +41,39 @@ fn main() {
     println!("scope  ok    {}", home.display());
 
     let mut search = FileSearch::new(&scope);
+
+    // The launcher sends a query per keystroke, not one per search. Typing
+    // the needle a character at a time is what it actually does.
+    if args.iter().any(|arg| arg == "--type") {
+        let mut typed = String::new();
+        for ch in needle.chars() {
+            typed.push(ch);
+            if let Err(error) = search.set_query(&typed) {
+                println!("type   FAIL  {typed:?} {error:?}");
+                std::process::exit(1);
+            }
+            kestrel_ui::runloop::pump_until(mtm, Duration::from_millis(30));
+        }
+        println!("type   ok    {} keystrokes", needle.chars().count());
+    }
+
     if let Err(error) = search.set_query(&needle) {
         println!("query  FAIL  {error:?}");
         std::process::exit(1);
     }
     println!("query  ok    {needle:?}");
+
+    // The launcher polls once immediately after sending, before the run loop
+    // turns. If that poll already claims the gathering finished, every empty
+    // answer it reports is a lie the launcher would latch onto.
+    match search.results(LIMIT) {
+        FileResults::Gathering => println!("first  Gathering   (poll again is correct)"),
+        FileResults::Matches(p) if p.is_empty() => {
+            println!("first  Matches([])  <-- claims done with nothing");
+        }
+        FileResults::Matches(p) => println!("first  Matches({})", p.len()),
+        FileResults::Idle => println!("first  Idle"),
+    }
 
     // Gathering is asynchronous, so the run loop has to turn for the index
     // to answer at all. Polling without pumping reports Gathering forever

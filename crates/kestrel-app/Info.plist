@@ -28,6 +28,17 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>25.0</string>
 
+	<!-- File search reads the owner's home directory, and these three folders
+	     sit behind TCC. Without a usage string macOS never asks, and the
+	     index quietly returns nothing for files that are plainly there —
+	     which read as "No files match this search" and was a lie (FR-013). -->
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Kestrel searches your Downloads folder when you look for a file.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Kestrel searches your Desktop when you look for a file.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Kestrel searches your Documents folder when you look for a file.</string>
+
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSSupportsAutomaticTermination</key>
