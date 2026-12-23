@@ -19,15 +19,6 @@ const MAX_UNITS_PER_EVENT: usize = 20;
 /// pasteboard route is used instead.
 const PASTE_THRESHOLD: usize = 240;
 
-/// Breathing room between posted events.
-///
-/// Without it a multi-chunk insertion loses whole events: the owner inserted
-/// a snippet whose body carried a long `{clipboard}` value and got back text
-/// with exactly twenty UTF-16 units — one `MAX_UNITS_PER_EVENT` piece —
-/// missing from the middle. Nothing reports the loss, because posting an
-/// event cannot fail; it simply never arrives.
-const EVENT_PACING: std::time::Duration = std::time::Duration::from_millis(2);
-
 /// Virtual key codes. Named because the bare numbers are unreadable and wrong
 /// numbers fail silently rather than loudly.
 const KEY_V: u16 = 9;
@@ -152,20 +143,11 @@ fn chunk_units(units: &[u16], limit: usize) -> Vec<&[u16]> {
 fn type_text(source: &CGEventSource, text: &str) -> Result<(), InsertError> {
     let units: Vec<u16> = text.encode_utf16().collect();
 
-    let pieces = chunk_units(&units, MAX_UNITS_PER_EVENT);
-    let last = pieces.len().saturating_sub(1);
-
-    for (index, chunk) in pieces.iter().enumerate() {
+    for chunk in chunk_units(&units, MAX_UNITS_PER_EVENT) {
         // Both the press and the release carry the text. Sending it only on
         // the press leaves some applications with nothing.
         for down in [true, false] {
             send_chunk(source, chunk, down)?;
-        }
-        // The receiving application pulls events off its own run loop. A
-        // burst posted faster than it drains loses pieces outright, so the
-        // gap is the price of the text arriving whole.
-        if index != last {
-            std::thread::sleep(EVENT_PACING);
         }
     }
     Ok(())

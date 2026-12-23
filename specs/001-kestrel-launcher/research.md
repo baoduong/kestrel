@@ -423,27 +423,39 @@ any adjustment as a failure rather than applying the one-point tolerance the cri
 `display_of(...).unwrap_or(0)` gave windows on no display the primary's target and then reported
 the resulting thousand-point move as a placement error. 16/40 became 21/35.
 
-### D-27: a posted event cannot fail, and a burst of them loses pieces
+### D-27: a bug I could not reproduce, and a fix I reverted
 
-The owner inserted a snippet whose body carried a long `{clipboard}` value and got back text with
-a hole in it: `{clipboard}, con trỏ ở đây{c` had become `{clipbo…ursor}`. The missing run is
-`ard}, con trỏ ở đây{c` — twenty characters, every one inside the BMP, which is exactly
-`MAX_UNITS_PER_EVENT`. One whole event never arrived.
+The owner's screenshot of an inserted snippet appeared to show a hole in the text: the body's
+`{clipboard}, con trỏ ở đây{c` read back as `{clipbo…ursor}`. The missing run counted twenty
+characters, every one inside the BMP, which is exactly `MAX_UNITS_PER_EVENT`. One whole posted
+event looked like it had never arrived, and `CGEvent::post` returns no status, so nothing could
+have reported it.
 
-Nothing reported it because nothing can. `CGEvent::post` returns no status, so `type_text`
-succeeded by every measure it had while the receiving application dropped a piece off a run loop
-it was filling faster than it drained. This is the emoji-chunking bug's sibling: that one split a
-surrogate pair at a boundary, this one loses the boundary's whole payload.
+That reasoning was good enough to write a fix — two milliseconds between chunks — and wrong.
 
-`type_text` now pauses two milliseconds between chunks. The number is a starting point, not a
-measurement — the drop depends on the receiving application, and the launcher cannot observe the
-field it typed into. `probe_insert` makes it measurable by the one person who can see the field:
-it types forty numbered groups, so a gap in the numbering names the piece that vanished instead of
-leaving a subtle corruption to be noticed later, or not at all.
+`verify_insertion` settles it without a person: it drives TextEdit through AppleScript, inserts
+forty numbered groups so a dropped event names itself by its gap, reads the document back and
+compares exactly. With the pacing removed entirely it passes three runs out of three, and passes
+again with Vietnamese and with an emoji straddling the chunk boundary. No event is being lost on
+this machine.
 
-What makes this the worst class of defect this project has produced: it does not fail, it
-falsifies. A launcher that declines to expand leaves the owner's document alone. This one rewrote
-it and reported success.
+`kestrel_core::snippets::resolve` was the second suspect and is also innocent: it makes one pass
+over the body and pushes the clipboard in verbatim without rescanning it, which
+`counts_utf16_units_after_inserting_clipboard_text_verbatim` already pins.
+
+So the pacing is reverted. It was unproven machinery on the path every expansion takes, added
+against a hypothesis that measurement then contradicted — the exact thing the scope rule forbids,
+and I wrote it anyway because the arithmetic was persuasive.
+
+What the evidence actually is: an OCR reading of a wrapped line in a screenshot. That is not
+strong enough to found a change on, and treating it as though it were is how the twenty-character
+coincidence turned into a commit. The question is now back with the owner, who can see the real
+document.
+
+Kept from the episode: `verify_insertion`, which is the first thing in this project that measures
+insertion end to end without needing someone to watch; and the knowledge that the debug binary
+has no Accessibility grant, so it silently inserts nothing — TCC binds to the binary path, and a
+`cargo run` without `--release` measures the permission, not the code.
 
 **Fifth and final measurement, 2026-12-23 — Telex, and an application with its own text input.**
 
