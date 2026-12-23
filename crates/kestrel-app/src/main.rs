@@ -1039,6 +1039,7 @@ impl Surface {
             return;
         };
         self.awaiting = Some(Awaiting::Quicklink(id.to_owned()));
+        self.field.set_placeholder("Argument");
         self.field.clear();
         let _ = self.field.take_dirty();
         self.list.set_rows(&[Row {
@@ -1060,6 +1061,9 @@ impl Surface {
             return true;
         };
         let typed = self.field.query();
+        // The argument has been taken, so the field is a query again even
+        // when the panel stays open for an extension's answer.
+        self.field.set_placeholder("Search");
         match awaiting {
             Awaiting::Quicklink(id) => {
                 if let Some(link) = catalog.quicklinks.iter().find(|l| l.id == id) {
@@ -1095,6 +1099,7 @@ impl Surface {
             ext: ext.to_owned(),
             cmd: cmd.to_owned(),
         });
+        self.field.set_placeholder("Text");
         self.shown.clear();
         self.field.clear();
         let _ = self.field.take_dirty();
@@ -1113,6 +1118,14 @@ impl Surface {
     /// already moved past reads as lag.
     fn refresh(&mut self, catalog: &Catalog, store: Option<&Store>) {
         const MAX_CATCHUP: usize = 4;
+
+        // While an argument is being typed the text is not a query. Running
+        // the corpus search over it replaced the prompt with "No matches"
+        // and made a working command look broken: Return still ran it with
+        // exactly what had been typed, and the panel said otherwise.
+        if self.awaiting.is_some() {
+            return;
+        }
 
         if self.files.is_some() {
             self.refresh_files();

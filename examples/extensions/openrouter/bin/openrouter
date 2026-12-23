@@ -63,6 +63,10 @@ def ask(model, api_key, system, text):
                 {"role": "system", "content": system},
                 {"role": "user", "content": text},
             ],
+            # Without a ceiling a reasoning model spends the whole budget
+            # thinking and returns finish_reason "length" with no content
+            # at all. Translating a sentence does not need more than this.
+            "max_tokens": 2000,
         }
     ).encode("utf-8")
 
@@ -86,7 +90,19 @@ def ask(model, api_key, system, text):
     choices = payload.get("choices") or []
     if not choices:
         raise RuntimeError(payload.get("error", {}).get("message", "no answer returned"))
-    return choices[0]["message"]["content"].strip()
+
+    message = choices[0].get("message") or {}
+    # `content` is null on a reasoning model that spent its budget thinking;
+    # everything it produced sits in `reasoning` instead. Pasting nothing
+    # would look like the command silently failing.
+    answer = (message.get("content") or "").strip()
+    if answer:
+        return answer
+    if message.get("reasoning"):
+        raise RuntimeError(
+            "the model reasoned but answered nothing — try a model that is not reasoning-only"
+        )
+    raise RuntimeError("the model returned no text")
 
 
 def http_reason(error):
@@ -128,7 +144,7 @@ def run_command(request_id, command, query, prefs):
     except urllib.error.URLError as error:
         effect(request_id, "show-message", message=f"Could not reach OpenRouter: {error.reason}")
         return
-    except (RuntimeError, KeyError, ValueError) as error:
+    except (RuntimeError, KeyError, ValueError, AttributeError, TypeError) as error:
         effect(request_id, "show-message", message=f"Unexpected answer: {error}")
         return
 
