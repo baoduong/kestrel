@@ -58,7 +58,7 @@ fn committed_preferences_survive_abrupt_process_exit() {
 fn selection_rolls_back_if_either_the_override_or_pruning_fails() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("kestrel.db");
-    let mut store = Store::open_at(&path).unwrap();
+    let store = Store::open_at(&path).unwrap();
     store.record_selection("old", "history", 0).unwrap();
     let inspect = Connection::open(&path).unwrap();
     for trigger in [
@@ -84,7 +84,7 @@ fn selection_rolls_back_if_either_the_override_or_pruning_fails() {
 fn decay_updates_both_keys_once_and_prunes_only_below_floor() {
     const WEEK: i64 = 604_800;
     let dir = tempdir().unwrap();
-    let mut store = Store::open_at(dir.path().join("kestrel.db")).unwrap();
+    let store = Store::open_at(dir.path().join("kestrel.db")).unwrap();
     store.record_selection("expired", "before", 0).unwrap();
     store.record_selection("keep", "Exact", WEEK).unwrap();
     store.record_selection("keep", "Exact", 2 * WEEK).unwrap();

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, functions::FunctionFlags, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, functions::FunctionFlags, params};
 
 use crate::{Store, StoreError};
 
@@ -34,13 +34,12 @@ impl Store {
     ///
     /// # Errors
     /// Any database failure rolls back both scores and pruning.
-    pub fn record_selection(
-        &mut self,
-        item_id: &str,
-        query: &str,
-        now: i64,
-    ) -> Result<(), StoreError> {
-        let tx = self.conn.transaction()?;
+    pub fn record_selection(&self, item_id: &str, query: &str, now: i64) -> Result<(), StoreError> {
+        // &self through new_unchecked, so the launcher can share one Store
+        // behind an Rc the way every window and section already does. What
+        // is given up is the compile-time guarantee against nesting, and
+        // nothing here opens a second transaction.
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
         for key in std::iter::once("").chain((!query.is_empty()).then_some(query)) {
             tx.execute(
                 "INSERT INTO usage VALUES(?1,?2,'1',?3)

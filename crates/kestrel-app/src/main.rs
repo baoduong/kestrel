@@ -4,6 +4,8 @@
 
 use global_hotkey::hotkey::{Code, Modifiers};
 use kestrel_core::QuicklinkDestination;
+use std::rc::Rc;
+
 use kestrel_core::calc;
 use kestrel_core::corpus::{Corpus, Exclusions, ItemId, SearchableItem};
 use kestrel_core::layouts::{Layout, Rect, RestoreState};
@@ -75,7 +77,7 @@ fn main() {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
     logging::init();
-    let (mut store, mut catalog) = open_store_and_catalog();
+    let (store, mut catalog) = open_store_and_catalog();
 
     // A failed watch costs live updates, never the launcher: the owner would
     // need a restart to see a newly installed application, nothing worse.
@@ -97,7 +99,7 @@ fn main() {
         eprintln!("kestrel: not watching for new applications; restart to pick them up");
     }
 
-    let (tap, expansion_enabled, exclusions) = start_expansion(store.as_ref());
+    let (tap, expansion_enabled, exclusions) = start_expansion(store.as_deref());
     expansion::set_keywords(keywords(&catalog.snippets));
 
     let binding = Binding::default();
@@ -155,7 +157,7 @@ fn main() {
         if !surface.open
             && let Some(installed) = scanner.as_mut().and_then(bus::Scanner::take)
         {
-            catalog.adopt(installed, store.as_ref());
+            catalog.adopt(installed, store.as_deref());
             expansion::set_keywords(keywords(&catalog.snippets));
         }
 
@@ -167,7 +169,7 @@ fn main() {
             if surface.open {
                 surface.dismiss();
             } else {
-                surface.summon(mtm, &catalog, store.as_ref());
+                surface.summon(mtm, &catalog, store.as_deref());
             }
         }
 
@@ -176,10 +178,10 @@ fn main() {
         }
 
         if surface.field.take_dirty() {
-            surface.refresh(&catalog, store.as_ref());
+            surface.refresh(&catalog, store.as_deref());
         }
 
-        surface.handle_keys(&catalog, &mut store, runner.as_ref());
+        surface.handle_keys(&catalog, store.as_ref(), runner.as_ref());
     }
 }
 
@@ -257,7 +259,16 @@ enum Hit {
     SystemCommand(system::Command),
     Quicklink { id: String },
     ExtensionCommand { ext: String, cmd: String },
+    Preferences,
 }
+
+/// The id the preferences entry carries in the corpus.
+///
+/// A background agent has no menu bar and no Dock icon, so search is the
+/// only way in. Until this existed the window could be built and never
+/// opened — including the start-at-login switch that the 14-day trial
+/// depends on.
+const PREFERENCES_ID: &str = "preferences";
 
 /// What activating a row asked for.
 enum Activation {
@@ -271,6 +282,8 @@ enum Activation {
     /// An extension command, which runs off the interaction path because
     /// nobody knows how long someone else's program takes.
     RunExtension { ext: String, cmd: String },
+    /// The preferences window, which is the only way to reach any setting.
+    OpenPreferences,
 }
 
 fn items(
@@ -299,6 +312,16 @@ fn items(
             source: ItemSource::Application,
             actions: vec![Action::Open],
         });
+
+    let preferences = std::iter::once(SearchableItem {
+        id: ItemId::Command(PREFERENCES_ID.to_owned()),
+        title: "Preferences".to_owned(),
+        subtitle: Some("Kestrel".to_owned()),
+        keywords: vec!["settings".to_owned(), "options".to_owned()],
+        icon: IconRef::SystemSymbol("slider.horizontal.3".into()),
+        source: ItemSource::System,
+        actions: Vec::new(),
+    });
 
     let commands = system::ALL.iter().map(|command| SearchableItem {
         id: ItemId::Command(command.id().to_owned()),
@@ -346,6 +369,7 @@ fn items(
         .chain(commands)
         .chain(links)
         .chain(extension_commands)
+        .chain(preferences)
         .collect()
 }
 
@@ -521,6 +545,9 @@ struct Surface {
     /// An extension command is in flight, so an arriving result belongs on
     /// screen rather than being dropped into a closed panel.
     awaiting_extension: bool,
+    /// Built the first time it is asked for: it needs the store, and most
+    /// sessions never open it.
+    preferences: Option<kestrel_ui::preferences::PreferencesWindow>,
 }
 
 impl Surface {
@@ -536,6 +563,7 @@ impl Surface {
             gate: None,
             awaiting: None,
             awaiting_extension: false,
+            preferences: None,
         }
     }
 
@@ -560,7 +588,7 @@ impl Surface {
     fn handle_keys(
         &mut self,
         catalog: &Catalog,
-        store: &mut Option<Store>,
+        store: Option<&Rc<Store>>,
         runner: Option<&extensions::Runner>,
     ) {
         for command in self.field.take_commands() {
@@ -602,9 +630,31 @@ impl Surface {
                     Activation::RunExtension { ext, cmd } => {
                         self.start_extension(catalog, runner, &ext, &cmd);
                     }
+                    Activation::OpenPreferences => {
+                        self.open_preferences(store);
+                        self.dismiss();
+                    }
                 },
             }
         }
+    }
+
+    /// Shows the preferences window, building it on first use.
+    ///
+    /// Without a store there is nothing to configure, and saying so beats
+    /// opening a window whose every control would fail to save.
+    fn open_preferences(&mut self, store: Option<&Rc<Store>>) {
+        let Some(store) = store else {
+            eprintln!("kestrel: preferences need the database, which did not open");
+            return;
+        };
+        let window = self.preferences.get_or_insert_with(|| {
+            kestrel_ui::preferences::PreferencesWindow::new(
+                MainThreadMarker::new().expect("the launcher runs on the main thread"),
+                Rc::clone(store),
+            )
+        });
+        window.show();
     }
 
     /// Hands a command to the extension worker and says so.
@@ -728,7 +778,7 @@ impl Surface {
         }
     }
 
-    fn activate(&self, catalog: &Catalog, store: &mut Option<Store>) -> Activation {
+    fn activate(&self, catalog: &Catalog, store: Option<&Rc<Store>>) -> Activation {
         let Some(index) = self.list.selected() else {
             return Activation::Done;
         };
@@ -752,6 +802,7 @@ impl Surface {
                 run_system_command(*command);
                 return Activation::Done;
             }
+            Hit::Preferences => return Activation::OpenPreferences,
             Hit::ExtensionCommand { ext, cmd } => {
                 return Activation::RunExtension {
                     ext: ext.clone(),
@@ -797,7 +848,7 @@ impl Surface {
 
         // Recording the choice is what makes the next search rank it first. A
         // failure here costs ranking quality, never the launch that happened.
-        if let Some(store) = store.as_mut()
+        if let Some(store) = store.as_ref()
             && let Err(error) =
                 store.record_selection(bundle_id, &self.field.query(), now_seconds())
         {
@@ -805,6 +856,19 @@ impl Surface {
         }
 
         Activation::Done
+    }
+}
+
+/// The row for the preferences entry, or nothing for any other item.
+fn preferences_row(id: &ItemId, indices: &[u32]) -> Option<Row> {
+    match id {
+        ItemId::Command(command) if command == PREFERENCES_ID => Some(Row {
+            title: "Preferences".to_owned(),
+            subtitle: Some("Kestrel".to_owned()),
+            highlights: indices.to_vec(),
+            icon_path: None,
+        }),
+        _ => None,
     }
 }
 
@@ -905,6 +969,12 @@ fn render(
                 icon_path: None,
             });
             shown.push(Hit::Quicklink { id: id.clone() });
+            continue;
+        }
+
+        if let Some(row) = preferences_row(&result.item_id, &result.indices) {
+            rows.push(row);
+            shown.push(Hit::Preferences);
             continue;
         }
 
@@ -1106,9 +1176,10 @@ fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
 /// A store that will not open costs learned ranking, not the launcher:
 /// matching still works, so it degrades rather than exits. A corpus that
 /// cannot be built leaves nothing to search, so that does exit.
-fn open_store_and_catalog() -> (Option<Store>, Catalog) {
+fn open_store_and_catalog() -> (Option<Rc<Store>>, Catalog) {
     let store = match Store::open() {
         Ok(store) => {
+            let store = Rc::new(store);
             // A store that opened after recovering is not the same as one
             // that opened normally: the owner's snippets, Quicklinks and
             // aliases are gone. Saying nothing would let them discover that
@@ -1135,7 +1206,7 @@ fn open_store_and_catalog() -> (Option<Store>, Catalog) {
         }
     };
 
-    let Some(catalog) = Catalog::load(store.as_ref()) else {
+    let Some(catalog) = Catalog::load(store.as_deref()) else {
         eprintln!("kestrel: could not build the search corpus");
         std::process::exit(1);
     };
@@ -1500,6 +1571,26 @@ mod tests {
             manifest: extensions::read_manifest(&root).expect("reference manifest"),
             root,
         }
+    }
+
+    #[test]
+    fn preferences_is_reachable_from_search() {
+        // A background agent has no Dock icon and no menu bar, so search is
+        // the only way in. Until this entry existed the window could be
+        // built and never opened — including the start-at-login switch the
+        // 14-day trial depends on.
+        let built = items(&[], &[], &[], &[], &Exclusions::default());
+        let found = built
+            .iter()
+            .find(|item| matches!(&item.id, ItemId::Command(id) if id == PREFERENCES_ID))
+            .expect("preferences should be searchable");
+
+        assert_eq!(found.title, "Preferences");
+        assert!(
+            found.keywords.iter().any(|k| k == "settings"),
+            "someone looking for settings should find it"
+        );
+        assert!(preferences_row(&found.id, &[]).is_some());
     }
 
     #[test]
