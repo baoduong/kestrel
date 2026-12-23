@@ -423,6 +423,49 @@ any adjustment as a failure rather than applying the one-point tolerance the cri
 `display_of(...).unwrap_or(0)` gave windows on no display the primary's target and then reported
 the resulting thousand-point move as a placement error. 16/40 became 21/35.
 
+### D-30: the owner was right, I was wrong twice, and the keystroke path is gone
+
+The hole in the owner's inserted snippet (D-27) was real. I reverted the fix for it after
+`verify_insertion` passed three times, which proved only that one shape of text survived.
+
+`verify_placeholders` reproduces it: it builds quickstart 3b's snippet, inserts it, types a
+sentinel at the caret and reads the document back through AppleScript. **Baseline: 0 of 8 runs
+intact.** The failure signature matches the owner's screenshot — a twenty-unit run missing from
+the middle, with `Ợ` (U+1EE2) arriving as `â` (U+00E2), its high byte gone.
+
+Measured, in order, each against eight runs:
+
+| Change | Intact |
+| --- | --- |
+| none | 0/8 |
+| 8ms between chunks | 0/8 |
+| no caret move, no second insert | 0/6 |
+| pasteboard above one event | 8/8 |
+| pasteboard always | 8/8 |
+
+So pacing was never the answer, and neither was the caret. Pushing further: with the pasteboard
+disabled entirely, **eleven insertions from four to sixty units each delivered nothing** — while
+`Cmd-V` arrived every time. The difference is not length. `tap_key` posts a real key code;
+`send_chunk` posts key code 0 carrying a unicode string, and a unicode-string event is handed to
+whatever input method is active. This machine has an IMK input method selected
+(`com.amazon.inputmethod.codewhisperer`, with `imklaunchagent` running). It swallows them.
+
+That also explains why the same probe passed earlier in the session and failed consistently later
+with no code change in between: the input method's state changed, not Kestrel.
+
+**The keystroke path is deleted**, not demoted. Nothing selects it any more, and shipping it
+unreachable would be the thirteenth instance of the defect this project keeps producing. Going
+with it: `chunk_units`, `MAX_UNITS_PER_EVENT`, `PASTE_THRESHOLD`, and the surrogate-splitting
+hazard they existed to manage — pasting does not chunk, so a surrogate pair cannot be cut in half.
+
+The cost is stated plainly: every insertion now borrows the pasteboard for about 220ms and
+restores it. `Cmd-V` is not paste in every context, but the one context that matters — a terminal
+— is already classified `NonStandard` and declined before insertion is reached.
+
+What I did wrong, twice: shipped a fix against a hypothesis I had not measured, then reverted it
+against three runs of a test that could not fail. Both times the instrument came after the
+conclusion. The table above is what deciding should have looked like from the start.
+
 ### D-29: SC-012 measured against someone who had never seen the code
 
 Quickstart 6c asks for an extension built from the two contract documents alone, working inside

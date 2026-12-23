@@ -12,13 +12,6 @@ use objc2_core_graphics::{
     CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
 };
 
-/// macOS truncates a unicode string longer than this on a single event.
-const MAX_UNITS_PER_EVENT: usize = 20;
-
-/// Above this, synthesising keystrokes is slow enough to be visible, so the
-/// pasteboard route is used instead.
-const PASTE_THRESHOLD: usize = 240;
-
 /// Virtual key codes. Named because the bare numbers are unreadable and wrong
 /// numbers fail silently rather than loudly.
 const KEY_V: u16 = 9;
@@ -66,7 +59,16 @@ pub fn secure_input_active() -> bool {
     unsafe { IsSecureEventInputEnabled() }
 }
 
-/// Types `text`, then moves the caret left by `caret_from_end` UTF-16 units.
+/// Inserts `text` through the pasteboard, then moves the caret left by
+/// `caret_from_end` UTF-16 units.
+///
+/// Synthesising keystrokes was the other route and is gone. An event
+/// carrying a unicode string is handed to whatever input method is active,
+/// and a third-party one can swallow it: measured on a machine with an IMK
+/// input method selected, eleven insertions from four to sixty units each
+/// delivered nothing, while `Cmd-V` — a real key code — always arrived.
+/// Pasting also removes the chunking it needed, and with it the risk of
+/// splitting a surrogate pair across two events (D-30).
 ///
 /// `caret_from_end` comes from a resolved `{cursor}` placeholder. It is
 /// counted in UTF-16 units because that is what the key events move over;
@@ -86,11 +88,7 @@ pub fn insert(text: &str, caret_from_end: usize) -> Result<(), InsertError> {
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
         .ok_or(InsertError::EventSourceUnavailable)?;
 
-    if text.encode_utf16().count() > PASTE_THRESHOLD {
-        paste(&source, text)?;
-    } else {
-        type_text(&source, text)?;
-    }
+    paste(&source, text)?;
 
     for _ in 0..caret_from_end {
         tap_key(&source, KEY_LEFT_ARROW, CGEventFlags::empty())?;
@@ -114,57 +112,6 @@ pub fn delete_backwards(count: usize) -> Result<(), InsertError> {
     for _ in 0..count {
         tap_key(&source, KEY_DELETE, CGEventFlags::empty())?;
     }
-    Ok(())
-}
-
-/// Splits UTF-16 units into event-sized pieces without ever cutting a
-/// surrogate pair.
-///
-/// A character outside the BMP — an emoji, say — is two UTF-16 units. A
-/// fixed-width split lands between them often enough, and each half is then
-/// an unpaired surrogate: the receiving application is handed two replacement
-/// characters instead of the one the owner typed.
-fn chunk_units(units: &[u16], limit: usize) -> Vec<&[u16]> {
-    let mut pieces = Vec::new();
-    let mut start = 0;
-
-    while start < units.len() {
-        let mut end = (start + limit).min(units.len());
-        // A high surrogate at the end has its partner in the next piece.
-        if end < units.len() && (0xD800..=0xDBFF).contains(&units[end - 1]) {
-            end -= 1;
-        }
-        pieces.push(&units[start..end]);
-        start = end;
-    }
-    pieces
-}
-
-fn type_text(source: &CGEventSource, text: &str) -> Result<(), InsertError> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-
-    for chunk in chunk_units(&units, MAX_UNITS_PER_EVENT) {
-        // Both the press and the release carry the text. Sending it only on
-        // the press leaves some applications with nothing.
-        for down in [true, false] {
-            send_chunk(source, chunk, down)?;
-        }
-    }
-    Ok(())
-}
-
-fn send_chunk(source: &CGEventSource, chunk: &[u16], down: bool) -> Result<(), InsertError> {
-    let event = CGEvent::new_keyboard_event(Some(source), 0, down)
-        .ok_or(InsertError::EventSourceUnavailable)?;
-
-    let length = u64::try_from(chunk.len()).map_err(|_| InsertError::EventSourceUnavailable)?;
-
-    // SAFETY: `chunk` is a live UTF-16 slice and `length` is its true length,
-    // which is the contract this function expects.
-    unsafe {
-        CGEvent::keyboard_set_unicode_string(Some(&event), length, chunk.as_ptr());
-    }
-    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
     Ok(())
 }
 
@@ -205,57 +152,6 @@ fn tap_key(source: &CGEventSource, key: u16, flags: CGEventFlags) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Rebuilds the text from the pieces as the receiving application sees
-    /// it: each piece is decoded on its own, because each arrives as its own
-    /// event.
-    fn as_received(units: &[u16], limit: usize) -> String {
-        chunk_units(units, limit)
-            .iter()
-            .map(|piece| String::from_utf16_lossy(piece))
-            .collect()
-    }
-
-    #[test]
-    fn an_emoji_straddling_a_chunk_boundary_is_not_cut_in_half() {
-        // Nineteen ASCII units put the emoji's two UTF-16 units across a
-        // twenty-unit boundary. A fixed-width split hands the application
-        // two unpaired surrogates and it shows two replacement characters.
-        let text = format!("{}🙂tail", "x".repeat(19));
-        let units: Vec<u16> = text.encode_utf16().collect();
-        assert_eq!(as_received(&units, 20), text);
-    }
-
-    #[test]
-    fn no_piece_ever_ends_on_a_lone_high_surrogate() {
-        // Walked across every boundary offset rather than one lucky case.
-        for prefix in 0..40 {
-            let text = format!("{}🙂{}", "x".repeat(prefix), "y".repeat(5));
-            let units: Vec<u16> = text.encode_utf16().collect();
-            for piece in chunk_units(&units, 20) {
-                let last = *piece.last().expect("pieces are never empty");
-                assert!(
-                    !(0xD800..=0xDBFF).contains(&last),
-                    "a piece ended on a high surrogate at prefix {prefix}"
-                );
-            }
-            assert_eq!(as_received(&units, 20), text, "prefix {prefix}");
-        }
-    }
-
-    #[test]
-    fn vietnamese_text_is_unaffected_because_it_stays_inside_the_bmp() {
-        let text = "Xin chào, đây là một đoạn văn bản tiếng Việt khá dài để cắt".to_owned();
-        let units: Vec<u16> = text.encode_utf16().collect();
-        assert_eq!(as_received(&units, 20), text);
-    }
-
-    #[test]
-    fn the_pieces_still_cover_everything_exactly_once() {
-        let units: Vec<u16> = "abcdefghij".repeat(7).encode_utf16().collect();
-        let rejoined: Vec<u16> = chunk_units(&units, 20).concat();
-        assert_eq!(rejoined, units);
-    }
 
     #[test]
     fn empty_text_is_a_no_op() {
