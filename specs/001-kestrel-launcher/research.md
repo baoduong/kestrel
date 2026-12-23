@@ -423,6 +423,43 @@ any adjustment as a failure rather than applying the one-point tolerance the cri
 `display_of(...).unwrap_or(0)` gave windows on no display the primary's target and then reported
 the resulting thousand-point move as a placement error. 16/40 became 21/35.
 
+### D-29: SC-012 measured against someone who had never seen the code
+
+Quickstart 6c asks for an extension built from the two contract documents alone, working inside
+thirty minutes, with any reach for the source counted as a documentation bug. I cannot sit that
+test — I wrote both the contracts and the implementation, and cannot un-know either. So it was
+given to an agent with no prior context, forbidden from opening `crates/`, `examples/`, or any
+other file under `specs/`.
+
+**Result: four minutes, working through a pipe, seventeen gaps.** `initialize`, `command.run`,
+an unknown method, malformed input and `shutdown` all answered correctly on the first try. SC-012's
+time budget is not the binding constraint; the documents are good enough to get something running
+fast, and not good enough to get it right.
+
+The three worth fixing immediately, now fixed:
+
+- **Concurrency was promised and never specified.** §4.5 and §4.6 describe cancellation and
+  shutdown-while-running, and §8's only complete example is a blocking read loop that cannot
+  answer either. A stranger's extension passes the pipe test and fails the harness. §4.5 now
+  states that Kestrel keeps one request in flight, that a sequential extension is conformant if
+  it checks stdin between units of work, and that §8's example specifically cannot answer a
+  cancellation.
+- **§8 silently requires `jq`.** macOS does not ship it. Without it every line writes
+  `command not found` to stderr and nothing to stdout — from the host's side, indistinguishable
+  from a hang. The section now says so and points at Python, which macOS does ship.
+- **The manifest's validation section pointed into `crates/`.** The document promises you never
+  need Kestrel's source and then sends you there for the schema. It now says plainly that no
+  download, URL or CLI hands you that file, so an author working from the two documents cannot
+  run the check the section describes at all.
+
+The rest — undefined working directory, undefined argv, `show-items` and `show-message` payloads
+named but not defined, `data.preference` for `-32001`, what happens when the handshake's command
+list disagrees with the manifest's — are recorded in the test's report and remain open.
+
+Worth keeping: the tester reported the three moments it wanted to look at the source. Those three
+are the ones that cost real time. A gap nobody notices is cheaper than a gap that stops someone,
+and only a person who does not already know the answer can tell you which is which.
+
 ### D-28: `apps::launch` cannot tell a launch from a refusal
 
 `NSWorkspace::openURL` returns `true` for `/System/Applications/System Settings.app`, and

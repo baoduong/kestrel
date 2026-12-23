@@ -197,6 +197,20 @@ When the user keeps typing or dismisses the panel:
 Stop work and respond to `id` 7 with error code `-32800`. If you do not respond before
 `timeout_ms`, the process is terminated — cancellation is cooperative, termination is not.
 
+**How many requests are in flight.** Kestrel sends at most one `command.run` or `action.run` at a
+time and waits for its response before sending another. `$/cancel` and `shutdown` may arrive while
+one is running, which is the only reason an extension ever has two messages to think about at
+once.
+
+A sequential extension — one blocking read loop, like §8 — is conformant **provided it checks
+stdin between units of work** while a command runs. If your command does one indivisible thing and
+returns quickly, that is already true and there is nothing to do. If it loops, polls or sleeps,
+check for a waiting line each time round, or read stdin on a second thread.
+
+This is worth stating plainly because the example in §8 cannot answer a cancellation: it is
+blocked inside `read` until the command it is already serving returns. That is fine for what it
+does and would not be fine for a command that takes seconds.
+
 ### 4.6 Shutdown
 
 ```json
@@ -281,6 +295,13 @@ No failure of one extension affects another or the launcher (Principle VI).
 ---
 
 ## 8. A complete minimal extension
+
+**This example needs `jq`, which macOS does not ship.** Without it every line produces
+`jq: command not found` on stderr and nothing on stdout, which from the host's side is
+indistinguishable from an extension that hangs. Install it (`brew install jq`) or write the
+extension in a language with JSON in its standard library — Python 3 ships with macOS and needs
+no dependency at all. Nothing in this protocol favours one language; that is the point of
+choosing line-delimited JSON.
 
 ```bash
 #!/usr/bin/env bash

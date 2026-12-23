@@ -145,9 +145,17 @@ A preference of `type = "secret"`:
 
 Parsed with `serde` and `#[serde(deny_unknown_fields)]`, so a typo is an error rather than a
 silently ignored field. A JSON Schema is generated from the same Rust types with `schemars`, so
-editors can validate and autocomplete against it. It is published at
-`crates/kestrel-ext/contracts/kestrel-extension.schema.json`, and a test fails if it drifts from
-the types, so what you validate against is what Kestrel actually parses.
+editors can validate and autocomplete against it. It ships in the Kestrel
+repository at `crates/kestrel-ext/contracts/kestrel-extension.schema.json`, and a test fails if it
+drifts from the types, so what you validate against is what Kestrel actually parses.
+
+That path is inside `crates/`, which is awkward: this document otherwise promises you never need
+to open Kestrel's source. The schema is a generated artifact rather than implementation, so
+reading it breaks no rule — but there is no download, no URL and no CLI that hands it to you, so
+an author working from these two documents alone cannot validate their manifest at all. Until
+there is one, **this section describes a check you cannot run**, and the field reference above is
+the only specification you have. Writing the manifest by hand against §3 works; it just gives you
+no editor autocomplete and no error until install time.
 
 Checks the type system cannot express live in a `validate()` function, which is what satisfies
 FR-050:
