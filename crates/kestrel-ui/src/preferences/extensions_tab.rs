@@ -438,7 +438,7 @@ struct ControllerState {
     /// Every setting the installed extensions declare, in the popup's order.
     settings: RefCell<Vec<Setting>>,
     chooser: Retained<objc2_app_kit::NSPopUpButton>,
-    value: Retained<objc2_app_kit::NSTextField>,
+    value: Retained<objc2_app_kit::NSTextView>,
     /// The extension the owner has asked to remove, waiting for the separate
     /// confirm button. Cleared by anything else, so a stale arming cannot
     /// remove something the owner has since moved away from.
@@ -488,7 +488,7 @@ define_class!(
         #[unsafe(method(settingChosen:))]
         fn setting_chosen(&self, _sender: &AnyObject) {
             let state = self.ivars();
-            state.value.setStringValue(&NSString::from_str(""));
+            state.value.setString(&NSString::from_str(""));
 
             let settings = state.settings.borrow();
             let Some(setting) = usize::try_from(state.chooser.indexOfSelectedItem())
@@ -516,7 +516,7 @@ define_class!(
                 .flatten()
                 .or_else(|| setting.default.clone())
                 .unwrap_or_default();
-            state.value.setStringValue(&NSString::from_str(&current));
+            state.value.setString(&NSString::from_str(&current));
             state.status.setStringValue(&NSString::from_str(""));
         }
 
@@ -544,7 +544,7 @@ define_class!(
                 return;
             };
 
-            let value = state.value.stringValue().to_string();
+            let value = state.value.string().to_string();
             if value.is_empty() {
                 state.status.setStringValue(&NSString::from_str(
                     "Type a value first. Clearing a setting is not the same as leaving it unset.",
@@ -573,18 +573,23 @@ define_class!(
                 }
             };
 
+            // A saved public value stays on screen: seeing what was stored
+            // is the point of showing it at all. A secret does not, for the
+            // same reason it is never loaded.
+            if setting.is_secret() {
+                state.value.setString(&NSString::from_str(""));
+            }
+
             match saved {
                 // The field is cleared either way: a key left on screen is
                 // a key somebody can read over a shoulder, and a stale
                 // value invites saving it to the next setting by accident.
                 Ok(()) => {
-                    state.value.setStringValue(&NSString::from_str(""));
                     state
                         .status
                         .setStringValue(&NSString::from_str(&format!("Saved {}", setting.title)));
                 }
                 Err(error) => {
-                    state.value.setStringValue(&NSString::from_str(""));
                     state
                         .status
                         .setStringValue(&NSString::from_str(&format!("Could not save: {error}")));
@@ -731,11 +736,13 @@ fn prime(
 fn setting_editor(
     mtm: MainThreadMarker,
     width: f64,
-    y: f64,
+    top: f64,
+    bottom: f64,
     declared: &[Setting],
 ) -> (
     Retained<objc2_app_kit::NSPopUpButton>,
-    Retained<objc2_app_kit::NSTextField>,
+    Retained<NSScrollView>,
+    Retained<objc2_app_kit::NSTextView>,
     Retained<NSButton>,
 ) {
     let labels: Vec<String> = declared.iter().map(Setting::label).collect();
@@ -743,28 +750,41 @@ fn setting_editor(
     let chooser = widgets::popup(
         mtm,
         NSRect::new(
-            NSPoint::new(0.0, y),
-            NSSize::new(width * 0.5 - ROW_GAP, widgets::ROW_HEIGHT),
+            NSPoint::new(0.0, top),
+            NSSize::new(width - BUTTON_WIDTH - ROW_GAP, widgets::ROW_HEIGHT),
         ),
         &titles,
-    );
-    let value = widgets::text_field(
-        mtm,
-        NSRect::new(
-            NSPoint::new(width * 0.5, y),
-            NSSize::new(width * 0.5 - BUTTON_WIDTH - ROW_GAP, widgets::ROW_HEIGHT),
-        ),
-        "Value",
     );
     let save = widgets::push_button(
         mtm,
         NSRect::new(
-            NSPoint::new(width - BUTTON_WIDTH, y),
+            NSPoint::new(width - BUTTON_WIDTH, top),
             NSSize::new(BUTTON_WIDTH, widgets::ROW_HEIGHT),
         ),
         "Save",
     );
-    (chooser, value, save)
+
+    // A system prompt is a paragraph. It was being edited in a one-line
+    // field a third of the window wide, with the window's lower half empty
+    // beneath it — so the control grows into that space instead.
+    let frame = NSRect::new(
+        NSPoint::new(0.0, bottom),
+        NSSize::new(width, (top - ROW_GAP - bottom).max(widgets::ROW_HEIGHT)),
+    );
+    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), frame);
+    let text = objc2_app_kit::NSTextView::initWithFrame(
+        objc2_app_kit::NSTextView::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
+    );
+    text.setRichText(false);
+    text.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(12.0)));
+    text.setHorizontallyResizable(false);
+    text.setVerticallyResizable(true);
+    scroll.setDocumentView(Some(&text));
+    scroll.setHasVerticalScroller(true);
+    scroll.setBorderType(objc2_app_kit::NSBorderType::BezelBorder);
+
+    (chooser, scroll, text, save)
 }
 
 /// The row of actions: toggle, ask, and the separate confirm.
@@ -861,9 +881,11 @@ impl ExtensionsSection {
 
         y -= widgets::ROW_HEIGHT + ROW_GAP;
         let declared = settings(&extensions.installed.borrow());
-        let (chooser, value, save) = setting_editor(mtm, width, y, &declared);
+        let status_top = 16.0 + ROW_GAP;
+        let (chooser, scroll_value, value, save) =
+            setting_editor(mtm, width, y, status_top + 24.0, &declared);
+        y = status_top;
 
-        y -= 16.0 + ROW_GAP;
         let status = widgets::label(
             mtm,
             NSRect::new(NSPoint::new(0.0, y), NSSize::new(width, 16.0)),
@@ -923,7 +945,7 @@ impl ExtensionsSection {
         view.addSubview(&ask);
         view.addSubview(&remove);
         view.addSubview(&chooser);
-        view.addSubview(&value);
+        view.addSubview(&scroll_value);
         view.addSubview(&save);
         view.addSubview(&status);
 
