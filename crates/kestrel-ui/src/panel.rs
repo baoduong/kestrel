@@ -44,6 +44,32 @@ define_class!(
             true
         }
 
+        /// Closes the panel when the owner clicks somewhere else.
+        ///
+        /// A launcher that stays open after you have moved on is a launcher
+        /// you have to come back to and dismiss, which is the opposite of
+        /// what it is for. Escape still works; this removes the need to aim
+        /// at the panel first in order to use it.
+        ///
+        /// The dismissal goes through the same queue as Escape rather than
+        /// hiding the window here, so the state behind the panel — a
+        /// pending confirmation, an argument half typed, a file-search
+        /// session — is cleared the one way it is cleared everywhere else.
+        #[unsafe(method(resignKeyWindow))]
+        fn resign_key_window(&self) {
+            // SAFETY: calling through to NSWindow's own implementation,
+            // which this overrides and must not replace.
+            unsafe {
+                let _: () = msg_send![super(self), resignKeyWindow];
+            }
+            // `dismiss` orders the window out, which resigns key as well.
+            // Pushing then would queue a dismissal for whatever the owner
+            // summons next.
+            if self.isVisible() {
+                self.ivars().shared.pending.borrow_mut().push(Command::Dismiss);
+            }
+        }
+
         /// Claims Cmd-C and Cmd-V while an extension's answer is on screen.
         ///
         /// They have to be taken here. A key equivalent is matched against
