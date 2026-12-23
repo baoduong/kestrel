@@ -423,6 +423,28 @@ any adjustment as a failure rather than applying the one-point tolerance the cri
 `display_of(...).unwrap_or(0)` gave windows on no display the primary's target and then reported
 the resulting thousand-point move as a placement error. 16/40 became 21/35.
 
+### D-28: `apps::launch` cannot tell a launch from a refusal
+
+`NSWorkspace::openURL` returns `true` for `/System/Applications/System Settings.app`, and
+`apps::launch` treats that boolean as success. `probe_launch` prints it so the belief is visible
+rather than implied.
+
+Measured on this machine, `openURL` does the right thing: it launches the application cold and
+brings it forward when it is already running, confirmed by watching the frontmost process change
+from Finder to System Settings. So nothing here is broken that could be observed from a terminal.
+
+What is recorded is the gap, not a bug: the only signal `launch` has is a boolean that this
+project has already been fooled by four times — `makeKeyWindow`'s discarded return, a valid event
+tap port from a refused permission, `MDQueryExecute` proving only that a search began,
+`AXIsProcessTrusted` true while every query failed. If `openURL` ever returns `true` without
+launching, Kestrel reports success and the owner sees nothing happen, with no log line and no
+message.
+
+Deliberately not fixed. The owner reported System Settings failing to open from the panel and it
+could not be reproduced, so any verification added now would be machinery built against a
+hypothesis — which is exactly what D-27 cost. The honest position is to know the blind spot is
+there and wait for a reproduction that names it.
+
 ### D-27: a bug I could not reproduce, and a fix I reverted
 
 The owner's screenshot of an inserted snippet appeared to show a hole in the text: the body's

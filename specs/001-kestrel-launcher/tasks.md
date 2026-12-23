@@ -455,7 +455,13 @@ stories are built is a rewrite, not a refactor.
     - 7e build hygiene — PASS. `check.sh` exits 0, 254 tests, no `#[allow]`, no `#[ignore]`.
     - Previously measured and still standing: 1g panel latency p95 0.73ms, 1h idle 0.545% of one
       core over 600s, SC-006 peak 18.6 MB.
-  - **Owner's manual run, 2026-12-23.** Passed as specified: 1b launch, 1c escape restores
+  - **Second manual run, 2026-12-23.** Passed: 1d (with two results in the same tier), 1f, 2,
+    3a, 4d, 6e. Insertion is now also measured without a person: `verify_insertion` drives
+    TextEdit through AppleScript, types forty numbered groups, reads the document back and
+    compares exactly — three runs clean, plus Vietnamese and an emoji on the chunk boundary.
+    It is not a vacuous check: run against the debug binary, which has no Accessibility grant,
+    it reports zero units landed and names every missing group.
+  - **Owner's first manual run, 2026-12-23.** Passed as specified: 1b launch, 1c escape restores
     focus, 1e empty state, 3c keyword collision, 4c restore returns to the frame before the
     *first* layout. 3d passed in full and closed S-04 (see T080a).
   - **Three defects this run found, all fixed the same day:** a snippet or Quicklink created
