@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use kestrel_ext::manifest::Manifest;
-use kestrel_ext::protocol::{Extension, Host, Message, Response, Session, initialize};
+use kestrel_ext::protocol::{Effect, Extension, Host, Message, Response, Session, initialize};
 use kestrel_ext::supervisor::Supervisor;
 use kestrel_store::Store;
 
@@ -111,6 +111,14 @@ pub fn read_manifest(root: &Path) -> Result<Manifest, String> {
 pub enum Finished {
     /// Titles the extension returned, in its order.
     Items(Vec<String>),
+    /// Something for the launcher to do — copy, paste, open, or say.
+    ///
+    /// The protocol has carried this since US6 and the launcher answered
+    /// every one of them with "the extension returned nothing usable",
+    /// which was false: the extension returned exactly what the contract
+    /// defines. An extension that translates or rewrites text has no other
+    /// way to hand its answer back.
+    Effect(Effect),
     /// It ran and said something went wrong, or the host could not drive it.
     Failed(String),
 }
@@ -240,6 +248,10 @@ async fn run(supervisor: &Supervisor, job: Job) -> Finished {
                 .collect(),
         ),
         Some(Message::Response {
+            response: Response::Effect(effect),
+            ..
+        }) => Finished::Effect(effect),
+        Some(Message::Response {
             response: Response::Error(error),
             ..
         }) => Finished::Failed(error.message),
@@ -296,7 +308,81 @@ mod tests {
 
         match finished {
             Finished::Items(titles) => assert_eq!(titles, ["Xin chào Việt Nam!"]),
+            Finished::Effect(effect) => panic!("expected items, got {effect:?}"),
             Finished::Failed(reason) => panic!("the extension failed: {reason}"),
+        }
+    }
+
+    #[test]
+    fn an_extension_can_hand_back_an_effect_rather_than_a_list() {
+        // An extension that translates or rewrites text has no list to show
+        // — it has an answer. The protocol carried `Response::Effect` from
+        // the start and the launcher replied "the extension returned
+        // nothing usable" to every one of them, which was false: the
+        // extension returned exactly what the contract defines.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("bin")).expect("bin/");
+        std::fs::write(
+            root.join("kestrel-extension.toml"),
+            "schema_version = 1\n\
+             id = \"dev.test.effect\"\n\
+             name = \"Effect\"\n\
+             version = \"1.0.0\"\n\
+             executable = \"bin/run\"\n\n\
+             [[commands]]\n\
+             id = \"echo\"\n\
+             title = \"Echo\"\n\
+             mode = \"action\"\n",
+        )
+        .expect("the manifest");
+
+        let script = root.join("bin/run");
+        std::fs::write(
+            &script,
+            "#!/usr/bin/env python3\n\
+             import json, sys\n\
+             for line in sys.stdin:\n\
+             \x20   line = line.strip()\n\
+             \x20   if not line:\n\
+             \x20       continue\n\
+             \x20   msg = json.loads(line)\n\
+             \x20   method = msg.get('method')\n\
+             \x20   if method == 'initialize':\n\
+             \x20       out = {'protocol_version': 1, 'commands': ['echo']}\n\
+             \x20   elif method == 'shutdown':\n\
+             \x20       print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':{}}), flush=True)\n\
+             \x20       break\n\
+             \x20   else:\n\
+             \x20       out = {'effect': {'kind': 'copy-text', 'text': 'Xin chào'}}\n\
+             \x20   print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':out}), flush=True)\n",
+        )
+        .expect("the script");
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("executable");
+
+        let installed = Installed {
+            manifest: read_manifest(root).expect("the manifest should parse"),
+            root: root.to_path_buf(),
+        };
+        let runner = Runner::start().expect("the worker should start");
+        runner.run(&installed, "echo");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let finished = loop {
+            if let Some((_, finished)) = runner.take() {
+                break finished;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the extension never answered"
+            );
+            std::thread::yield_now();
+        };
+
+        match finished {
+            Finished::Effect(Effect::CopyText { text }) => assert_eq!(text, "Xin chào"),
+            other => panic!("expected a copy-text effect, got {other:?}"),
         }
     }
 

@@ -171,8 +171,21 @@ Respond with what the host should do:
 {"jsonrpc":"2.0","id":8,"result":{"effect":{"kind":"open-url","url":"https://example.test/i/2291"}}}
 ```
 
-Supported effects: `none`, `open-url`, `open-path`, `copy-text`, `paste-text`, `show-items`
-(replace the current list), `show-message` (a transient status line).
+Every effect is an object under `result.effect` with a `kind` and the fields that kind needs:
+
+| `kind` | Fields | What Kestrel does |
+| --- | --- | --- |
+| `none` | — | Nothing, and says the command finished |
+| `open-url` | `url` | Opens it with the owner's handler for that scheme |
+| `open-path` | `path` | Opens the file with the owner's handler for that type |
+| `copy-text` | `text` | Puts it on the pasteboard |
+| `paste-text` | `text` | Types it where the owner was working, then closes the panel |
+| `show-items` | `items` | Shows them as rows, same shape as an items response |
+| `show-message` | `message` | Shows one line in place of results |
+
+`paste-text` is how a command that rewrites or translates hands its answer back: the panel never
+took keyboard focus, so the text lands where the owner was typing. `copy-text` is the safer
+sibling when you would rather not touch someone's document.
 
 An extension cannot move windows, synthesize keystrokes or summon the panel. Those remain the
 host's.

@@ -912,31 +912,88 @@ impl Surface {
             extensions::Finished::Items(titles) if titles.is_empty() => {
                 self.show_message(&format!("{command} returned nothing"));
             }
-            extensions::Finished::Items(titles) => {
-                let rows: Vec<Row> = titles
-                    .iter()
-                    .take(VISIBLE_ROWS)
-                    .map(|title| Row {
-                        title: title.clone(),
-                        subtitle: None,
-                        highlights: Vec::new(),
-                        icon_path: None,
-                    })
-                    .collect();
-                // One hit per visible row. Without these the rows on screen
-                // and the hits behind them disagreed, and Return on the
-                // second result ran whatever had been second in the query
-                // that launched the command. Returning an item's own action
-                // needs the protocol's action.run, which is T149.
-                self.shown = (0..rows.len()).map(|_| Hit::ExtensionItem).collect();
-                self.list.set_rows(&rows);
-            }
+            extensions::Finished::Items(titles) => self.show_items(titles),
+            extensions::Finished::Effect(effect) => self.perform_effect(command, effect),
             // FR-047 asks for an actionable error rather than silence; the
             // supervisor's own wording already names what went wrong.
             extensions::Finished::Failed(reason) => {
                 self.show_message(&format!("{command}: {reason}"));
             }
         }
+    }
+
+    /// Puts an extension's result titles on screen.
+    ///
+    /// One hit per visible row. Without these the rows on screen and the
+    /// hits behind them disagreed, and Return on the second result ran
+    /// whatever had been second in the query that launched the command.
+    /// Running an item's own action needs the protocol's `action.run`,
+    /// which is T149.
+    fn show_items(&mut self, titles: &[String]) {
+        let rows: Vec<Row> = titles
+            .iter()
+            .take(VISIBLE_ROWS)
+            .map(|title| Row {
+                title: title.clone(),
+                subtitle: None,
+                highlights: Vec::new(),
+                icon_path: None,
+            })
+            .collect();
+        self.shown = (0..rows.len()).map(|_| Hit::ExtensionItem).collect();
+        self.list.set_rows(&rows);
+    }
+
+    /// Carries out what an extension asked the launcher to do.
+    ///
+    /// This is how an extension hands back an answer rather than a list: a
+    /// translation to copy, a rewritten sentence to paste where the owner
+    /// was typing, a page to open. Insertion happens before the panel
+    /// closes, the same order snippet insertion uses, because the panel
+    /// never took keyboard focus from the application underneath.
+    fn perform_effect(&mut self, command: &str, effect: &kestrel_ext::protocol::Effect) {
+        use kestrel_ext::protocol::Effect;
+
+        match effect {
+            Effect::None => self.show_message(&format!("{command} finished")),
+            Effect::CopyText { text } => {
+                clipboard::write_text(text);
+                self.show_message("Copied");
+            }
+            Effect::PasteText { text } => {
+                if let Err(error) = insertion::insert(text, 0) {
+                    eprintln!("kestrel: {error}");
+                    logging::record(&logging::Event::FeatureFailure(
+                        logging::Feature::Extensions,
+                        std::io::ErrorKind::Other,
+                    ));
+                    self.show_message(&format!("Could not paste: {error}"));
+                    return;
+                }
+                self.dismiss();
+            }
+            Effect::OpenUrl { url } => self.open_destination(command, url),
+            Effect::OpenPath { path } => self.open_destination(command, path),
+            Effect::ShowMessage { message } => self.show_message(message),
+            Effect::ShowItems { items } => {
+                let titles: Vec<String> = items
+                    .as_slice()
+                    .iter()
+                    .map(|item| item.title.clone())
+                    .collect();
+                self.show_items(&titles);
+            }
+        }
+    }
+
+    /// Opens a destination an extension named, saying so if it will not open.
+    fn open_destination(&mut self, command: &str, destination: &str) {
+        if let Err(error) = apps::open_destination(destination, None) {
+            eprintln!("kestrel: {error}");
+            self.show_message(&format!("{command}: {error}"));
+            return;
+        }
+        self.dismiss();
     }
 
     /// Replaces the rows with a single line of text.

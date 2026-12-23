@@ -61,6 +61,21 @@ stories are built is a rewrite, not a refactor.
 - [X] T016 Implement the SQLite connection factory in `crates/kestrel-store/src/db.rs` opening `~/Library/Application Support/Kestrel/kestrel.db` with `journal_mode=WAL` and `synchronous=NORMAL` per research.md D-12
 - [X] T017 Implement the `meta` table and schema-version gate in `crates/kestrel-store/src/migrations.rs`, citing data-model.md `Meta.key` and `Meta.value`; a database written by a newer binary is refused by name and the app starts on an empty recoverable state rather than failing to launch
 - [X] T018 [P] Implement the `preferences` table accessor in `crates/kestrel-store/src/preferences.rs` citing data-model.md `Preference.key` and `Preference.value` (JSON-encoded), so adding a preference needs no migration
+- [X] T150 **Found 2026-12-23; no task owned this.** Carry out an extension's `Effect`
+  (FR-046). `Response::Effect` has been in the protocol since US6 with all seven kinds defined,
+  and `extensions.rs` matched only `Items` and `Error`, so every effect fell into
+  `_ => "the extension returned nothing usable"` — false, since the extension returned exactly
+  what the contract defines. The fourteenth instance of this project's recurring defect, and the
+  one that blocked the owner's first real extension: a translate/rewrite command has no list to
+  show, only an answer to hand back.
+  - `copy-text`, `paste-text`, `open-url`, `open-path`, `show-items`, `show-message` and `none`
+    are all carried out now. `paste-text` inserts before dismissing, the order snippet insertion
+    already uses, because the panel never took keyboard focus.
+  - Pinned by a test that runs a real extension process returning `copy-text` and asserts the
+    effect arrives — not that it compiles.
+  - The protocol contract documented one effect by example and named the other six. It now gives
+    every kind its fields, which is SC-012 gap 12 from D-29 closed.
+
 - [ ] T149 **Found 2026-12-23 by audit; no task owned this.** Run an extension result's own action
   (spec US1 line 50: "that result's primary action runs"). The whole mechanism exists and nothing
   reaches it: `kestrel-ext` defines `Action { id, title, primary }`, `Item::primary_action()` picks
