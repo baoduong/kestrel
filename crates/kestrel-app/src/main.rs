@@ -298,6 +298,9 @@ enum Hit {
     SearchFiles,
     /// A file match, carrying the path that opens it.
     File(String),
+    /// A section heading. Nothing happens on it; the arrow keys step over
+    /// it and Return never lands here.
+    Header,
     /// A result an extension returned. Its own actions cannot run yet
     /// (T149); what matters here is that it is not some other item's hit.
     ExtensionItem,
@@ -612,6 +615,12 @@ struct Surface {
     field: QueryField,
     list: ResultList,
     shown: Vec<Hit>,
+    /// The corpus identifier behind each visible row, where it has one.
+    ///
+    /// Separate from `shown` because a hit says what Return does and this
+    /// says what the row *is* — pinning needs the second, and a calculation
+    /// or a file match is not something the corpus can pin.
+    shown_ids: Vec<Option<ItemId>>,
     matcher: Matcher,
     open: bool,
     gate: Option<(Confirmation, system::Command)>,
@@ -663,6 +672,7 @@ impl Surface {
             field,
             list,
             shown: Vec::new(),
+            shown_ids: Vec::new(),
             matcher: Matcher::default(),
             open: false,
             gate: None,
@@ -697,6 +707,7 @@ impl Surface {
         self.panel.show(mtm);
         self.open = true;
         self.refresh(catalog, store);
+        self.panel.set_footer("⌘↵  pin or unpin");
 
         // Work that outlived the last dismissal takes the panel back.
         match (self.held.take(), self.awaiting_extension.clone()) {
@@ -770,7 +781,8 @@ impl Surface {
                     Command::MoveUp
                     | Command::MoveDown
                     | Command::CopyAnswer
-                    | Command::ReplaceSelection => {}
+                    | Command::ReplaceSelection
+                    | Command::ToggleFavorite => {}
                 }
                 continue;
             }
@@ -788,7 +800,7 @@ impl Surface {
                         let _ = self.activate(catalog, store);
                         self.dismiss();
                     }
-                    Command::CopyAnswer | Command::ReplaceSelection => {}
+                    Command::CopyAnswer | Command::ReplaceSelection | Command::ToggleFavorite => {}
                 }
                 continue;
             }
@@ -808,6 +820,7 @@ impl Surface {
                         self.replace_selection(&answer);
                     }
                 }
+                Command::ToggleFavorite => self.toggle_favorite(catalog, store),
                 Command::Activate => match self.activate(catalog, store) {
                     Activation::Done => self.dismiss(),
                     Activation::Confirm(pending) => {
@@ -945,6 +958,7 @@ impl Surface {
         let rows: Vec<Row> = paths
             .iter()
             .map(|path| Row {
+                is_header: false,
                 title: file_label(path),
                 subtitle: Some(path.to_string_lossy().into_owned()),
                 highlights: Vec::new(),
@@ -1055,6 +1069,7 @@ impl Surface {
             .iter()
             .take(VISIBLE_ROWS)
             .map(|title| Row {
+                is_header: false,
                 title: title.clone(),
                 subtitle: None,
                 highlights: Vec::new(),
@@ -1063,6 +1078,39 @@ impl Surface {
             .collect();
         self.shown = (0..rows.len()).map(|_| Hit::ExtensionItem).collect();
         self.list.set_rows(&rows);
+    }
+
+    /// Pins the selected row, or unpins it, and says which it became.
+    ///
+    /// Only items the corpus knows can be pinned: a calculation and a file
+    /// match are results, not things with a place on a shelf.
+    fn toggle_favorite(&mut self, catalog: &Catalog, store: Option<&Rc<Store>>) {
+        let Some(store) = store else {
+            self.panel
+                .set_footer("Favourites need the database, which did not open");
+            return;
+        };
+        let Some(id) = self
+            .list
+            .selected()
+            .and_then(|index| self.shown_ids.get(index))
+            .and_then(Option::as_ref)
+        else {
+            self.panel.set_footer("Nothing here can be pinned");
+            return;
+        };
+
+        match store.toggle_favorite(&favorite_key(id), now_seconds()) {
+            Ok(pinned) => {
+                self.panel
+                    .set_footer(if pinned { "Pinned" } else { "Unpinned" });
+                self.refresh(catalog, Some(store));
+            }
+            Err(error) => {
+                eprintln!("kestrel: {error}");
+                self.panel.set_footer("Could not change favourites");
+            }
+        }
     }
 
     /// Puts an answer where the owner's selection was.
@@ -1158,6 +1206,7 @@ impl Surface {
         // its own paragraph style and so ignored the field's truncation —
         // a long message was cut mid-character with no ellipsis to say so.
         self.shown.clear();
+        self.shown_ids.clear();
         self.list.set_message(message);
     }
 
@@ -1171,6 +1220,7 @@ impl Surface {
         self.field.clear();
         let _ = self.field.take_dirty();
         self.list.set_rows(&[Row {
+            is_header: false,
             title: link.name.clone(),
             subtitle: Some("Type an argument, then Return".to_owned()),
             highlights: Vec::new(),
@@ -1232,6 +1282,7 @@ impl Surface {
         self.field.clear();
         let _ = self.field.take_dirty();
         self.list.set_rows(&[Row {
+            is_header: false,
             title,
             subtitle: Some("Type the text, then Return".to_owned()),
             highlights: Vec::new(),
@@ -1266,6 +1317,7 @@ impl Surface {
                 &self.field,
                 &mut self.list,
                 &mut self.shown,
+                &mut self.shown_ids,
                 catalog,
                 store,
             );
@@ -1339,9 +1391,12 @@ impl Surface {
                 };
             }
             Hit::Application(ItemId::App(bundle_id)) => bundle_id,
-            // An extension's result has no action to run yet (T149), and an
-            // application hit that carries no bundle id has nothing to launch.
-            Hit::ExtensionItem | Hit::Application(_) => return Activation::Done,
+            // A heading is not a thing to run. An extension's result has no
+            // action yet (T149), and an application hit carrying no bundle
+            // id has nothing to launch.
+            Hit::Header | Hit::ExtensionItem | Hit::Application(_) => {
+                return Activation::Done;
+            }
         };
         let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
             return Activation::Done;
@@ -1390,6 +1445,7 @@ fn mode_row(id: &ItemId, indices: &[u32]) -> Option<(Row, Hit)> {
     };
     Some((
         Row {
+            is_header: false,
             title: title.to_owned(),
             subtitle: Some("Kestrel".to_owned()),
             highlights: indices.to_vec(),
@@ -1417,6 +1473,7 @@ fn extension_row(catalog: &Catalog, id: &ItemId, indices: &[u32]) -> Option<(Row
 
     Some((
         Row {
+            is_header: false,
             title: command.title.clone(),
             // Named so a result is never mistaken for one the launcher itself
             // provides.
@@ -1442,6 +1499,7 @@ fn render(
     field: &QueryField,
     list: &mut ResultList,
     shown: &mut Vec<Hit>,
+    shown_ids: &mut Vec<Option<ItemId>>,
     catalog: &Catalog,
     store: Option<&Store>,
 ) -> String {
@@ -1450,9 +1508,26 @@ fn render(
     let usage = history(store, &query);
     let alias = alias_target(store, &query);
 
-    let results = matcher.search(&catalog.corpus, &query, &usage, now, alias.as_ref());
+    let mut results = matcher.search(&catalog.corpus, &query, &usage, now, alias.as_ref());
+
+    // With nothing typed the panel is a shelf, not a search: what the owner
+    // pinned comes first, under its own heading, and everything the ranker
+    // suggests follows under another. With a query there are no sections —
+    // the list is an answer to what was typed.
+    let favorites = if query.is_empty() {
+        pinned_keys(store)
+    } else {
+        std::collections::HashSet::new()
+    };
+    let split = if favorites.is_empty() {
+        None
+    } else {
+        let count = partition_pinned(&mut results, &favorites);
+        (count > 0).then_some(count)
+    };
 
     shown.clear();
+    shown_ids.clear();
     let mut rows = Vec::with_capacity(VISIBLE_ROWS);
 
     // An answer goes above the applications because when a query evaluates,
@@ -1460,6 +1535,7 @@ fn render(
     // match "12*7" is a coincidence.
     if let Some(answer) = calc::evaluate(&query) {
         rows.push(Row {
+            is_header: false,
             title: answer.display.clone(),
             subtitle: Some("Copy answer".to_owned()),
             highlights: Vec::new(),
@@ -1468,81 +1544,11 @@ fn render(
         shown.push(Hit::Calculation {
             plain: answer.plain,
         });
+        // A sum is an answer, not a thing with a place on a shelf.
+        shown_ids.push(None);
     }
 
-    for result in results.iter().take(VISIBLE_ROWS - rows.len()) {
-        if let ItemId::Snippet(id) = &result.item_id {
-            let Some(snippet) = catalog.snippets.iter().find(|s| &s.id == id) else {
-                continue;
-            };
-            rows.push(Row {
-                title: snippet.name.clone(),
-                subtitle: Some(preview(&snippet.body)),
-                highlights: result.indices.clone(),
-                icon_path: None,
-            });
-            shown.push(Hit::Snippet { id: id.clone() });
-            continue;
-        }
-
-        if let Some((row, hit)) = extension_row(catalog, &result.item_id, &result.indices) {
-            rows.push(row);
-            shown.push(hit);
-            continue;
-        }
-
-        if let ItemId::Quicklink(id) = &result.item_id {
-            let Some(link) = catalog.quicklinks.iter().find(|l| &l.id == id) else {
-                continue;
-            };
-            rows.push(Row {
-                title: link.name.clone(),
-                subtitle: Some(link.destination.clone()),
-                highlights: result.indices.clone(),
-                icon_path: None,
-            });
-            shown.push(Hit::Quicklink { id: id.clone() });
-            continue;
-        }
-
-        if let Some((row, hit)) = mode_row(&result.item_id, &result.indices) {
-            rows.push(row);
-            shown.push(hit);
-            continue;
-        }
-
-        if let ItemId::Command(id) = &result.item_id {
-            let Some(command) = system::ALL.iter().find(|c| c.id() == id) else {
-                continue;
-            };
-            rows.push(Row {
-                title: command.title().to_owned(),
-                subtitle: Some(if command.is_destructive() {
-                    "System - asks first".to_owned()
-                } else {
-                    "System".to_owned()
-                }),
-                highlights: result.indices.clone(),
-                icon_path: None,
-            });
-            shown.push(Hit::SystemCommand(*command));
-            continue;
-        }
-
-        let ItemId::App(bundle_id) = &result.item_id else {
-            continue;
-        };
-        let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
-            continue;
-        };
-        rows.push(Row {
-            title: app.name.clone(),
-            subtitle: Some(app.bundle_id.clone()),
-            highlights: result.indices.clone(),
-            icon_path: Some(app.path.to_string_lossy().into_owned()),
-        });
-        shown.push(Hit::Application(result.item_id.clone()));
-    }
+    build_rows(&results, split, &mut rows, shown, shown_ids, catalog);
 
     if rows.is_empty() {
         let message = if query.is_empty() {
@@ -1600,18 +1606,21 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
     };
     vec![
         Row {
+            is_header: false,
             title: confirmation.prompt().to_owned(),
             subtitle: Some("Up or down to choose, Return to accept, Escape to cancel".to_owned()),
             highlights: Vec::new(),
             icon_path: None,
         },
         Row {
+            is_header: false,
             title: format!("{} Cancel", mark(Choice::Cancel)),
             subtitle: None,
             highlights: Vec::new(),
             icon_path: None,
         },
         Row {
+            is_header: false,
             title: format!("{} Confirm", mark(Choice::Confirm)),
             subtitle: None,
             highlights: Vec::new(),
@@ -1719,6 +1728,176 @@ fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
         .count()
         .saturating_sub(resolved.caret_utf16);
     (resolved.text, caret_from_end)
+}
+
+/// Turns ranked results into rows, inserting the two section headings when
+/// the panel is showing a shelf rather than an answer.
+fn build_rows(
+    results: &[kestrel_core::matcher::MatchResult],
+    split: Option<usize>,
+    rows: &mut Vec<Row>,
+    shown: &mut Vec<Hit>,
+    shown_ids: &mut Vec<Option<ItemId>>,
+    catalog: &Catalog,
+) {
+    for (index, result) in results.iter().enumerate() {
+        if rows.len() >= VISIBLE_ROWS {
+            break;
+        }
+        if let Some(count) = split {
+            if index == 0 {
+                push_header(rows, shown, shown_ids, "Favourites");
+            } else if index == count {
+                push_header(rows, shown, shown_ids, "Suggestions");
+            }
+        }
+        if rows.len() >= VISIBLE_ROWS {
+            break;
+        }
+        if let ItemId::Snippet(id) = &result.item_id {
+            let Some(snippet) = catalog.snippets.iter().find(|s| &s.id == id) else {
+                continue;
+            };
+            rows.push(Row {
+                is_header: false,
+                title: snippet.name.clone(),
+                subtitle: Some(preview(&snippet.body)),
+                highlights: result.indices.clone(),
+                icon_path: None,
+            });
+            shown.push(Hit::Snippet { id: id.clone() });
+            shown_ids.push(Some(result.item_id.clone()));
+            continue;
+        }
+
+        if let Some((row, hit)) = extension_row(catalog, &result.item_id, &result.indices) {
+            rows.push(row);
+            shown.push(hit);
+            shown_ids.push(Some(result.item_id.clone()));
+            continue;
+        }
+
+        if let ItemId::Quicklink(id) = &result.item_id {
+            let Some(link) = catalog.quicklinks.iter().find(|l| &l.id == id) else {
+                continue;
+            };
+            rows.push(Row {
+                is_header: false,
+                title: link.name.clone(),
+                subtitle: Some(link.destination.clone()),
+                highlights: result.indices.clone(),
+                icon_path: None,
+            });
+            shown.push(Hit::Quicklink { id: id.clone() });
+            shown_ids.push(Some(result.item_id.clone()));
+            continue;
+        }
+
+        if let Some((row, hit)) = mode_row(&result.item_id, &result.indices) {
+            rows.push(row);
+            shown.push(hit);
+            shown_ids.push(Some(result.item_id.clone()));
+            continue;
+        }
+
+        if let ItemId::Command(id) = &result.item_id {
+            let Some(command) = system::ALL.iter().find(|c| c.id() == id) else {
+                continue;
+            };
+            rows.push(Row {
+                is_header: false,
+                title: command.title().to_owned(),
+                subtitle: Some(if command.is_destructive() {
+                    "System - asks first".to_owned()
+                } else {
+                    "System".to_owned()
+                }),
+                highlights: result.indices.clone(),
+                icon_path: None,
+            });
+            shown.push(Hit::SystemCommand(*command));
+            shown_ids.push(Some(result.item_id.clone()));
+            continue;
+        }
+
+        let ItemId::App(bundle_id) = &result.item_id else {
+            continue;
+        };
+        let Some(app) = catalog.installed.iter().find(|a| &a.bundle_id == bundle_id) else {
+            continue;
+        };
+        rows.push(Row {
+            is_header: false,
+            title: app.name.clone(),
+            subtitle: Some(app.bundle_id.clone()),
+            highlights: result.indices.clone(),
+            icon_path: Some(app.path.to_string_lossy().into_owned()),
+        });
+        shown.push(Hit::Application(result.item_id.clone()));
+        shown_ids.push(Some(result.item_id.clone()));
+    }
+}
+
+/// Adds a section heading to the three parallel lists at once.
+///
+/// They are built together and read by index, so a heading pushed into one
+/// and not the others silently shifts every row after it.
+fn push_header(
+    rows: &mut Vec<Row>,
+    shown: &mut Vec<Hit>,
+    shown_ids: &mut Vec<Option<ItemId>>,
+    title: &str,
+) {
+    rows.push(Row {
+        is_header: true,
+        title: title.to_owned(),
+        subtitle: None,
+        highlights: Vec::new(),
+        icon_path: None,
+    });
+    shown.push(Hit::Header);
+    shown_ids.push(None);
+}
+
+/// The keys the owner has pinned, or none when the store cannot say.
+fn pinned_keys(store: Option<&Store>) -> std::collections::HashSet<String> {
+    store
+        .and_then(|store| store.list_favorites().ok())
+        .map(|keys| keys.into_iter().collect())
+        .unwrap_or_default()
+}
+
+/// Moves pinned results to the front, keeping each group's order, and
+/// reports how many ended up there.
+fn partition_pinned(
+    results: &mut [kestrel_core::matcher::MatchResult],
+    pinned: &std::collections::HashSet<String>,
+) -> usize {
+    let mut front = 0;
+    for index in 0..results.len() {
+        if pinned.contains(&favorite_key(&results[index].item_id)) {
+            results[front..=index].rotate_right(1);
+            front += 1;
+        }
+    }
+    front
+}
+
+/// The string a favourite is stored under.
+///
+/// Prefixed by kind so an application and a snippet that happen to share
+/// an identifier cannot pin each other. Stable across restarts because
+/// every part of it comes from the item's own identity, not from where it
+/// happened to sit in a list.
+fn favorite_key(id: &ItemId) -> String {
+    match id {
+        ItemId::App(bundle_id) => format!("app:{bundle_id}"),
+        ItemId::Command(command) => format!("command:{command}"),
+        ItemId::Snippet(snippet) => format!("snippet:{snippet}"),
+        ItemId::Quicklink(link) => format!("quicklink:{link}"),
+        ItemId::File(path) => format!("file:{path}"),
+        ItemId::Extension { ext, cmd } => format!("extension:{ext}:{cmd}"),
+    }
 }
 
 /// Blocks until the frontmost application is no longer this one.
@@ -2246,6 +2425,58 @@ mod tests {
             "rebuilding took {elapsed:?}, which eats the summon budget"
         );
         println!("corpus rebuild for 300 applications: {elapsed:?}");
+    }
+
+    #[test]
+    fn pinned_results_move_to_the_front_without_shuffling_either_group() {
+        // The order inside each group is the ranker's answer and the
+        // owner's shelf order; neither is ours to rearrange.
+        use kestrel_core::matcher::MatchResult;
+
+        let make = |id: ItemId| MatchResult {
+            item_id: id,
+            tier: kestrel_core::matcher::MatchTier::Scattered,
+            score: 0.0,
+            final_score: 0.0,
+            indices: Vec::new(),
+        };
+        let mut results = vec![
+            make(ItemId::App("a".into())),
+            make(ItemId::App("pinned-1".into())),
+            make(ItemId::App("b".into())),
+            make(ItemId::App("pinned-2".into())),
+            make(ItemId::App("c".into())),
+        ];
+        let pinned: std::collections::HashSet<String> =
+            ["app:pinned-1".to_owned(), "app:pinned-2".to_owned()]
+                .into_iter()
+                .collect();
+
+        let count = partition_pinned(&mut results, &pinned);
+
+        assert_eq!(count, 2);
+        let order: Vec<String> = results.iter().map(|r| favorite_key(&r.item_id)).collect();
+        assert_eq!(
+            order,
+            ["app:pinned-1", "app:pinned-2", "app:a", "app:b", "app:c"]
+        );
+    }
+
+    #[test]
+    fn a_favourite_key_cannot_collide_across_kinds() {
+        // An application and a snippet that happen to share an identifier
+        // would otherwise pin and unpin each other.
+        assert_ne!(
+            favorite_key(&ItemId::App("x".into())),
+            favorite_key(&ItemId::Snippet("x".into()))
+        );
+        assert_eq!(
+            favorite_key(&ItemId::Extension {
+                ext: "e".into(),
+                cmd: "c".into()
+            }),
+            "extension:e:c"
+        );
     }
 
     #[test]

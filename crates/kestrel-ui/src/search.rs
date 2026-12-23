@@ -32,6 +32,8 @@ pub enum Command {
     CopyAnswer,
     /// Cmd-V on the same: put it where the selection was.
     ReplaceSelection,
+    /// Cmd-Return: pin the selected item, or unpin it.
+    ToggleFavorite,
 }
 
 #[derive(Default)]

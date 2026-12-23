@@ -27,8 +27,15 @@ pub const VISIBLE_ROWS: usize = 8;
 const ROW_HEIGHT: f64 = 38.0;
 const PADDING: f64 = 18.0;
 const ICON_SIZE: f64 = 24.0;
+const TITLE_FONT_SIZE: f64 = 17.0;
+/// Headings sit above a group rather than in it, so they read as smaller.
+const HEADER_FONT_SIZE: f64 = 12.0;
 
 pub struct Row {
+    /// A section heading rather than a result. Drawn smaller and dimmer,
+    /// and skipped by the arrow keys: a heading you can land on is one
+    /// Return does nothing useful from.
+    pub is_header: bool,
     pub title: String,
     pub subtitle: Option<String>,
     /// Grapheme positions in `title` that the query matched, from the matcher.
@@ -39,6 +46,8 @@ pub struct Row {
 }
 
 pub struct ResultList {
+    /// Which rows are headings, so navigation can step over them.
+    headers: Vec<bool>,
     container: Retained<NSView>,
     icons: Vec<Retained<NSImageView>>,
     titles: Vec<Retained<NSTextField>>,
@@ -76,7 +85,7 @@ impl ResultList {
                 mtm,
                 width * 0.52,
                 y + 8.0,
-                17.0,
+                TITLE_FONT_SIZE,
                 true,
                 NSLineBreakMode::ByTruncatingTail,
             );
@@ -100,6 +109,7 @@ impl ResultList {
         }
 
         Self {
+            headers: vec![false; VISIBLE_ROWS],
             container,
             icons,
             titles,
@@ -116,16 +126,29 @@ impl ResultList {
 
     pub fn set_rows(&mut self, rows: &[Row]) {
         self.shown = rows.len().min(VISIBLE_ROWS);
-        self.selected = 0;
         self.indent_titles(true);
+        for index in 0..VISIBLE_ROWS {
+            self.headers[index] = rows.get(index).is_some_and(|row| row.is_header);
+        }
+        // Opening on a heading would make Return do nothing on first press.
+        self.selected = (0..self.shown).find(|i| !self.headers[*i]).unwrap_or(0);
 
         for index in 0..VISIBLE_ROWS {
             if let Some(row) = rows.get(index) {
                 let subtitle = row.subtitle.clone().unwrap_or_default();
                 self.subtitles[index].setStringValue(&NSString::from_str(&subtitle));
-                let attributed = highlighted(&row.title, &row.highlights);
-                self.titles[index].setAttributedStringValue(&attributed);
-                self.icons[index].setImage(icon_for(row.icon_path.as_deref()).as_deref());
+                if row.is_header {
+                    // A heading is a label on a group, not a thing to pick:
+                    // smaller, dimmer, and no icon gutter to suggest one.
+                    self.titles[index].setStringValue(&NSString::from_str(&row.title));
+                    self.titles[index].setFont(Some(&NSFont::systemFontOfSize(HEADER_FONT_SIZE)));
+                    self.icons[index].setImage(None);
+                } else {
+                    self.titles[index].setFont(Some(&NSFont::systemFontOfSize(TITLE_FONT_SIZE)));
+                    let attributed = highlighted(&row.title, &row.highlights);
+                    self.titles[index].setAttributedStringValue(&attributed);
+                    self.icons[index].setImage(icon_for(row.icon_path.as_deref()).as_deref());
+                }
             } else {
                 self.subtitles[index].setStringValue(&NSString::from_str(""));
                 self.titles[index].setStringValue(&NSString::from_str(""));
@@ -218,26 +241,40 @@ impl ResultList {
     }
 
     pub fn move_down(&mut self) {
-        if self.shown > 0 {
-            self.selected = (self.selected + 1) % self.shown;
-            self.paint_selection();
-        }
+        self.step(1);
     }
 
     pub fn move_up(&mut self) {
-        if self.shown > 0 {
-            self.selected = if self.selected == 0 {
-                self.shown - 1
-            } else {
-                self.selected - 1
-            };
-            self.paint_selection();
+        self.step(-1);
+    }
+
+    /// Moves the selection, wrapping, and never resting on a heading.
+    ///
+    /// Bounded by the row count so a list that is all headings cannot spin
+    /// here forever.
+    fn step(&mut self, by: isize) {
+        if self.shown == 0 {
+            return;
+        }
+        let count = self.shown;
+        let mut index = self.selected;
+        for _ in 0..count {
+            index = usize::try_from(
+                (isize::try_from(index).unwrap_or(0) + by)
+                    .rem_euclid(isize::try_from(count).unwrap_or(1)),
+            )
+            .unwrap_or(0);
+            if !self.headers[index] {
+                self.selected = index;
+                self.paint_selection();
+                return;
+            }
         }
     }
 
     #[must_use]
     pub fn selected(&self) -> Option<usize> {
-        (self.shown > 0).then_some(self.selected)
+        (self.shown > 0 && !self.headers[self.selected]).then_some(self.selected)
     }
 
     /// Moves the titles in or out of the icon gutter.
@@ -262,7 +299,7 @@ impl ResultList {
     /// property per row and reads just as clearly at this size.
     fn paint_selection(&self) {
         for index in 0..VISIBLE_ROWS {
-            let active = index == self.selected && index < self.shown;
+            let active = index == self.selected && index < self.shown && !self.headers[index];
             let colour = if active {
                 NSColor::labelColor()
             } else {

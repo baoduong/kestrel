@@ -81,16 +81,22 @@ define_class!(
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &objc2_app_kit::NSEvent) -> objc2::runtime::Bool {
             let state = self.ivars();
-            let claimed = state.answering.get()
-                && event.modifierFlags()
-                    .contains(objc2_app_kit::NSEventModifierFlags::Command);
-            if !claimed {
+            if !event
+                .modifierFlags()
+                .contains(objc2_app_kit::NSEventModifierFlags::Command)
+            {
                 return objc2::runtime::Bool::NO;
             }
+
             let characters = event.charactersIgnoringModifiers();
             let command = match characters.map(|c| c.to_string()).as_deref() {
-                Some("c") => Command::CopyAnswer,
-                Some("v") => Command::ReplaceSelection,
+                // Always available: pinning is about the row under the
+                // selection, which there always is one of.
+                Some("\r") => Command::ToggleFavorite,
+                // Only on top of an answer. Everywhere else these belong to
+                // the field editor, which copies and pastes the query.
+                Some("c") if state.answering.get() => Command::CopyAnswer,
+                Some("v") if state.answering.get() => Command::ReplaceSelection,
                 _ => return objc2::runtime::Bool::NO,
             };
             state.shared.pending.borrow_mut().push(command);
