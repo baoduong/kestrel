@@ -707,7 +707,6 @@ impl Surface {
         self.panel.show(mtm);
         self.open = true;
         self.refresh(catalog, store);
-        self.panel.set_footer("⌘↵  pin or unpin");
 
         // Work that outlived the last dismissal takes the panel back.
         match (self.held.take(), self.awaiting_extension.clone()) {
@@ -806,8 +805,14 @@ impl Surface {
             }
 
             match command {
-                Command::MoveDown => self.list.move_down(),
-                Command::MoveUp => self.list.move_up(),
+                Command::MoveDown => {
+                    self.list.move_down();
+                    self.update_footer(store.map(AsRef::as_ref));
+                }
+                Command::MoveUp => {
+                    self.list.move_up();
+                    self.update_footer(store.map(AsRef::as_ref));
+                }
                 Command::Dismiss => self.dismiss(),
                 Command::CopyAnswer => {
                     if let Some(answer) = self.answer.clone() {
@@ -1080,6 +1085,32 @@ impl Surface {
         self.list.set_rows(&rows);
     }
 
+    /// Says what Cmd-Return would do to the row under the selection.
+    ///
+    /// Not what it just did. A footer holding "Pinned" after the fact is a
+    /// label that has stopped describing anything — the owner reported it
+    /// as text that got stuck, which is exactly what it was.
+    fn update_footer(&mut self, store: Option<&Store>) {
+        if self.answer.is_some() {
+            return;
+        }
+        let pinned = self
+            .list
+            .selected()
+            .and_then(|index| self.shown_ids.get(index))
+            .and_then(Option::as_ref)
+            .zip(store)
+            .map(|(id, store)| store.is_favorite(&favorite_key(id)).unwrap_or(false));
+
+        self.panel.set_footer(match pinned {
+            Some(true) => "⌘↵  unpin",
+            Some(false) => "⌘↵  pin",
+            // Nothing pinnable under the selection: a calculation, a file,
+            // a heading, or an empty list.
+            None => "",
+        });
+    }
+
     /// Pins the selected row, or unpins it, and says which it became.
     ///
     /// Only items the corpus knows can be pinned: a calculation and a file
@@ -1322,6 +1353,7 @@ impl Surface {
                 store,
             );
             if rendered == self.field.query() {
+                self.update_footer(store);
                 return;
             }
         }
