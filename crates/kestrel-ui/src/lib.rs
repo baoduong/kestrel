@@ -5,6 +5,8 @@
 //! cost of hand-rolling AppKit has exceeded its estimate and the alternative
 //! recorded in research decision D-02 should be reconsidered.
 
+pub mod menu;
+
 pub mod panel;
 pub mod runloop;
 

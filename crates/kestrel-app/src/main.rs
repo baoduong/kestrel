@@ -75,6 +75,10 @@ fn main() {
         std::process::exit(1);
     };
 
+    // Without this no text field in the application can paste: an agent with
+    // no main menu has nowhere for Cmd-V to resolve.
+    kestrel_ui::menu::install(mtm);
+
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
