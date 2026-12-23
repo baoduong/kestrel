@@ -767,6 +767,33 @@ impl Surface {
         self.show_message("Type to search files");
     }
 
+    /// Shows an empty file-search state on two lines: what happened, then
+    /// what to do about it.
+    ///
+    /// The second line is the point. "Indexing is off for this volume" and
+    /// "no files match" are the same shrug without the sentence naming where
+    /// to go, and flattening these onto a one-line message threw that away
+    /// for every state at once.
+    ///
+    /// Spotlight also hides results the caller may not read, so a locked
+    /// folder and a genuine miss arrive here identical. Naming the folders
+    /// turns a false "no matches" into something actionable.
+    fn show_file_state(&mut self, state: FileEmptyState) {
+        let locked = spotlight::unreadable_folders();
+        if matches!(state, FileEmptyState::NoMatches) && !locked.is_empty() {
+            self.list.set_two_line_message(
+                "No matches Kestrel can see",
+                &format!(
+                    "It cannot read {}. Grant access in System Settings → \
+                     Privacy & Security → Files and Folders.",
+                    locked.join(", ")
+                ),
+            );
+            return;
+        }
+        self.list.set_file_search_state(state);
+    }
+
     /// Rebuilds the rows from the file index for the current query.
     fn refresh_files(&mut self) {
         let Some(files) = self.files.as_mut() else {
@@ -801,7 +828,7 @@ impl Surface {
             // keystroke to prompt it.
             self.gathering = matches!(state, FileEmptyState::Gathering);
             self.shown.clear();
-            self.show_message(&file_message(state));
+            self.show_file_state(state);
             return;
         }
         self.gathering = false;
@@ -1074,25 +1101,6 @@ impl Surface {
 
         Activation::Done
     }
-}
-
-/// What an empty file search says.
-///
-/// Spotlight hides results the caller may not read, so a locked folder and
-/// a genuine miss look identical from here. Naming the folders turns a
-/// false "no matches" into something the owner can act on.
-fn file_message(state: FileEmptyState) -> String {
-    if !matches!(state, FileEmptyState::NoMatches) {
-        return state.headline().to_owned();
-    }
-    let locked = spotlight::unreadable_folders();
-    if locked.is_empty() {
-        return state.headline().to_owned();
-    }
-    format!(
-        "No matches Kestrel can see — it cannot read {}",
-        locked.join(", ")
-    )
 }
 
 /// The name a file shows, falling back to the whole path when it has none.

@@ -156,13 +156,22 @@ impl ResultList {
     /// answer, so flattening them onto `set_message` would hide which one
     /// applies and erase the only thing that distinguishes them.
     pub fn set_file_search_state(&mut self, state: FileEmptyState) {
+        self.set_two_line_message(state.headline(), state.remedy());
+    }
+
+    /// Shows a headline and, beneath it, what to do about it.
+    ///
+    /// The second line is the whole point: "indexing is off for this volume"
+    /// and "the folder cannot be read" are the same shrug without the
+    /// sentence that says where to go and what to turn on.
+    pub fn set_two_line_message(&mut self, headline: &str, remedy: &str) {
         self.shown = 0;
         self.selected = 0;
         self.indent_titles(false);
         for index in 0..VISIBLE_ROWS {
             self.icons[index].setImage(None);
             let (title, subtitle) = if index == 0 {
-                (state.headline(), state.remedy())
+                (headline, remedy)
             } else {
                 ("", "")
             };
