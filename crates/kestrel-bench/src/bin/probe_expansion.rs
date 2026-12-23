@@ -77,8 +77,17 @@ fn main() {
     }
 
     let observed = expansion::observed_count();
+    let decoded = expansion::decoded_count();
     println!("Result\n");
     println!("  key events seen   {observed}");
+    println!("  characters read   {decoded}");
+    if observed > 0 && decoded == 0 {
+        println!(
+            "\n  Events arrive but none decode. That is a tap placed before the\n\
+             window server applies the keyboard layout, so no keyword can\n\
+             ever match."
+        );
+    }
 
     if observed == 0 {
         println!(

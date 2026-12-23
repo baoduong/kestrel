@@ -38,6 +38,7 @@ thread_local! {
     static KEYWORDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PENDING: RefCell<Option<String>> = const { RefCell::new(None) };
     static OBSERVED: Cell<u64> = const { Cell::new(0) };
+    static DECODED: Cell<u64> = const { Cell::new(0) };
 }
 
 /// How many key events the tap has delivered.
@@ -48,6 +49,15 @@ thread_local! {
 #[must_use]
 pub fn observed_count() -> u64 {
     OBSERVED.with(Cell::get)
+}
+
+/// How many of those events yielded a character.
+///
+/// Events arriving while nothing decodes is the signature of a tap placed
+/// too early in the pipeline, and it is invisible from the count alone.
+#[must_use]
+pub fn decoded_count() -> u64 {
+    DECODED.with(Cell::get)
 }
 
 /// Replaces the keywords the tap watches for.
@@ -160,6 +170,7 @@ unsafe extern "C-unwind" fn on_event(
                 } else if NAVIGATION_KEYS.contains(&code) {
                     reset();
                 } else if let Some(c) = char_from_event(event_ref) {
+                    DECODED.with(|count| count.set(count.get().saturating_add(1)));
                     let keywords = KEYWORDS.with(|slot| slot.borrow().clone());
                     if let Observed::Keyword(keyword) = observe_char(c, &keywords) {
                         PENDING.with(|slot| *slot.borrow_mut() = Some(keyword));
@@ -255,7 +266,13 @@ impl Tap {
         // state needs.
         let port = unsafe {
             CGEvent::tap_create(
-                CGEventTapLocation::HIDEventTap,
+                // Session, not HID. At the HID tap an event is still raw
+                // hardware: the window server has not applied the keyboard
+                // layout, so CGEventKeyboardGetUnicodeString has nothing to
+                // return and every keystroke decodes to None. Measured on a
+                // real machine: the tap fired, the buffer never filled, and
+                // no keyword could ever match.
+                CGEventTapLocation::SessionEventTap,
                 CGEventTapPlacement::HeadInsertEventTap,
                 CGEventTapOptions::ListenOnly,
                 mask,
