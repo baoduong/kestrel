@@ -423,6 +423,28 @@ any adjustment as a failure rather than applying the one-point tolerance the cri
 `display_of(...).unwrap_or(0)` gave windows on no display the primary's target and then reported
 the resulting thousand-point move as a placement error. 16/40 became 21/35.
 
+### D-27: a posted event cannot fail, and a burst of them loses pieces
+
+The owner inserted a snippet whose body carried a long `{clipboard}` value and got back text with
+a hole in it: `{clipboard}, con trỏ ở đây{c` had become `{clipbo…ursor}`. The missing run is
+`ard}, con trỏ ở đây{c` — twenty characters, every one inside the BMP, which is exactly
+`MAX_UNITS_PER_EVENT`. One whole event never arrived.
+
+Nothing reported it because nothing can. `CGEvent::post` returns no status, so `type_text`
+succeeded by every measure it had while the receiving application dropped a piece off a run loop
+it was filling faster than it drained. This is the emoji-chunking bug's sibling: that one split a
+surrogate pair at a boundary, this one loses the boundary's whole payload.
+
+`type_text` now pauses two milliseconds between chunks. The number is a starting point, not a
+measurement — the drop depends on the receiving application, and the launcher cannot observe the
+field it typed into. `probe_insert` makes it measurable by the one person who can see the field:
+it types forty numbered groups, so a gap in the numbering names the piece that vanished instead of
+leaving a subtle corruption to be noticed later, or not at all.
+
+What makes this the worst class of defect this project has produced: it does not fail, it
+falsifies. A launcher that declines to expand leaves the owner's document alone. This one rewrote
+it and reported success.
+
 **Fifth and final measurement, 2026-12-23 — Telex, and an application with its own text input.**
 
 The owner ran expansion with the Vietnamese Telex input method active and reported it behaving as
