@@ -24,6 +24,7 @@ kestrel extension <command>
   enable  --id <extension-id>
   disable --id <extension-id>
   remove  --id <extension-id>
+  set     --id <extension-id> --key <preference-id> --value <value>
 
 Installing reads the folder's kestrel-extension.toml. Disabling keeps the
 extension's preferences and saved credentials; removing discards both.";
@@ -44,6 +45,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("enable") => set_enabled(&store, &args[1..], true),
         Some("disable") => set_enabled(&store, &args[1..], false),
         Some("remove") => remove(&store, &args[1..]),
+        Some("set") => set_preference(&store, &args[1..]),
         _ => {
             println!("{USAGE}");
             i32::from(!args.is_empty())
@@ -127,6 +129,66 @@ fn list(store: &Store) -> i32 {
             1
         }
     }
+}
+
+/// Stores one preference value: a secret into the Keychain, anything else
+/// into the database.
+///
+/// Until this existed there was no way to supply one at all.
+/// `extension_install.rs` has `submit_secret`, `missing_required_preferences`
+/// and `has_stored_value`, and nothing called any of them, so an extension
+/// that needs an API key could be installed and never told what it was.
+fn set_preference(store: &Store, args: &[String]) -> i32 {
+    let (Some(id), Some(key), Some(value)) = (
+        flag(args, "--id"),
+        flag(args, "--key"),
+        flag(args, "--value"),
+    ) else {
+        eprintln!("kestrel: --id, --key and --value are all required");
+        return 2;
+    };
+
+    let Ok(installed) = store.list_extensions() else {
+        eprintln!("kestrel: the installed extensions could not be read");
+        return 1;
+    };
+    let Some(extension) = installed.iter().find(|e| e.id == id) else {
+        eprintln!("kestrel: no extension with id {id}");
+        return 1;
+    };
+
+    let manifest = match crate::extensions::read_manifest(Path::new(&extension.install_path)) {
+        Ok(manifest) => manifest,
+        Err(reason) => {
+            eprintln!("kestrel: {id}: {reason}");
+            return 1;
+        }
+    };
+    let Some(declared) = manifest.preferences.iter().find(|p| p.id == key) else {
+        eprintln!("kestrel: {id} declares no preference {key}");
+        return 1;
+    };
+
+    if matches!(declared.kind, kestrel_ext::manifest::Kind::Secret) {
+        // Never echoed back, and never written to the database: the value
+        // column stays NULL for a secret so the schema enforces it.
+        if let Err(error) = kestrel_platform::keychain::store(&id, &key, &value) {
+            eprintln!("kestrel: could not store the secret: {error}");
+            return 1;
+        }
+        println!("Stored {key} for {id} in the Keychain");
+        return 0;
+    }
+
+    let PreferenceKind::Public(kind) = preference_kind(&declared.kind) else {
+        unreachable!("the secret branch returned above");
+    };
+    if let Err(error) = store.set_public_extension_preference(&id, &key, kind, &value) {
+        eprintln!("kestrel: {error}");
+        return 1;
+    }
+    println!("Set {key} = {value} for {id}");
+    0
 }
 
 fn set_enabled(store: &Store, args: &[String], enabled: bool) -> i32 {

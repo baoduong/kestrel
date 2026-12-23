@@ -1,0 +1,64 @@
+schema_version = 1
+id = "dev.baoduong.openrouter"
+name = "OpenRouter"
+version = "1.0.0"
+description = "Translate and rewrite text through any OpenRouter model"
+homepage = "https://openrouter.ai"
+executable = "bin/openrouter"
+
+# An LLM round trip does not fit the 2000ms default, and 30000 is the
+# contract's ceiling. A model that has not answered in thirty seconds is not
+# about to, and the supervisor terminating it is the right outcome.
+
+[[commands]]
+id = "translate"
+title = "Translate and paste"
+subtitle = "Between Vietnamese and English, replacing what you were typing"
+mode = "action"
+timeout_ms = 30000
+keywords = ["dịch", "vietnamese", "english"]
+
+[[commands]]
+id = "translate-copy"
+title = "Translate and copy"
+subtitle = "Between Vietnamese and English, onto the pasteboard"
+mode = "action"
+timeout_ms = 30000
+keywords = ["dịch", "vietnamese", "english"]
+
+[[commands]]
+id = "rewrite"
+title = "Rewrite and paste"
+subtitle = "Clearer, natural English, replacing what you were typing"
+mode = "action"
+timeout_ms = 30000
+keywords = ["grammar", "english", "improve"]
+
+[[commands]]
+id = "rewrite-copy"
+title = "Rewrite and copy"
+subtitle = "Clearer, natural English, onto the pasteboard"
+mode = "action"
+timeout_ms = 30000
+keywords = ["grammar", "english", "improve"]
+
+[[preferences]]
+id = "api_key"
+title = "OpenRouter API key"
+description = "From openrouter.ai/keys. Stored in the macOS Keychain, never on disk."
+type = "secret"
+required = true
+
+[[preferences]]
+id = "model"
+title = "Model"
+description = "Any OpenRouter model id, for example anthropic/claude-sonnet-4 or google/gemini-2.5-flash"
+type = "string"
+required = true
+
+[[preferences]]
+id = "target_language"
+title = "Translate Vietnamese into"
+description = "The language Vietnamese is translated into. English goes to Vietnamese either way."
+type = "string"
+default = "English"

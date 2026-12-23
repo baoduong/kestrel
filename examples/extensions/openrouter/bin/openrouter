@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Translate and rewrite text through an OpenRouter model.
+
+Speaks Kestrel's extension protocol: one JSON object per line on stdin, one
+per line on stdout, diagnostics on stderr. Python 3 ships with macOS and
+this uses only its standard library, so there is nothing to install.
+
+The launcher itself opens no socket; this process does. That separation is
+why the constitution's network rule can be both absolute and useful.
+"""
+
+import json
+import sys
+import urllib.error
+import urllib.request
+
+ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+PROTOCOL_VERSION = 1
+
+# Each command's system prompt and what Kestrel should do with the answer.
+COMMANDS = {
+    "translate": ("translate", "paste-text"),
+    "translate-copy": ("translate", "copy-text"),
+    "rewrite": ("rewrite", "paste-text"),
+    "rewrite-copy": ("rewrite", "copy-text"),
+}
+
+PROMPTS = {
+    "translate": (
+        "You are a translator between Vietnamese and {target}. Detect which "
+        "language the text is in and translate it into the other one. Keep "
+        "the register and tone of the original. Reply with the translation "
+        "alone: no quotes, no explanation, no preamble."
+    ),
+    "rewrite": (
+        "Rewrite the text as clear, natural, grammatical English. Keep the "
+        "author's meaning and register; do not add or remove information. "
+        "Reply with the rewritten text alone: no quotes, no explanation, no "
+        "preamble."
+    ),
+}
+
+
+def send(message):
+    """Writes one frame. Flushing matters: the host reads line by line."""
+    print(json.dumps(message, ensure_ascii=False), flush=True)
+
+
+def reply(request_id, result):
+    send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def effect(request_id, kind, **fields):
+    reply(request_id, {"effect": dict(kind=kind, **fields)})
+
+
+def ask(model, api_key, system, text):
+    """Returns the model's answer, or raises with something worth reading."""
+    body = json.dumps(
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": text},
+            ],
+        }
+    ).encode("utf-8")
+
+    request = urllib.request.Request(
+        ENDPOINT,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            # OpenRouter attributes requests by these; they are optional and
+            # identifying the caller honestly costs nothing.
+            "HTTP-Referer": "https://github.com/baoduong/kestrel",
+            "X-Title": "Kestrel",
+        },
+    )
+    # The host enforces its own 30s ceiling and kills the process; this keeps
+    # the failure a readable message rather than a termination.
+    with urllib.request.urlopen(request, timeout=25) as response:
+        payload = json.load(response)
+
+    choices = payload.get("choices") or []
+    if not choices:
+        raise RuntimeError(payload.get("error", {}).get("message", "no answer returned"))
+    return choices[0]["message"]["content"].strip()
+
+
+def run_command(request_id, command, query, prefs):
+    """Turns one command into one effect, saying plainly why if it cannot."""
+    api_key = prefs.get("api_key")
+    model = prefs.get("model")
+    if not api_key:
+        effect(request_id, "show-message", message="Set the OpenRouter API key in preferences")
+        return
+    if not model:
+        effect(request_id, "show-message", message="Set a model in preferences")
+        return
+    if not query:
+        effect(request_id, "show-message", message="Type the text after the command")
+        return
+
+    kind_of_work, result_kind = COMMANDS[command]
+    system = PROMPTS[kind_of_work].format(target=prefs.get("target_language", "English"))
+
+    try:
+        answer = ask(model, api_key, system, query)
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:200]
+        effect(request_id, "show-message", message=f"OpenRouter {error.code}: {detail}")
+        return
+    except urllib.error.URLError as error:
+        effect(request_id, "show-message", message=f"Could not reach OpenRouter: {error.reason}")
+        return
+    except (RuntimeError, KeyError, ValueError) as error:
+        effect(request_id, "show-message", message=f"Unexpected answer: {error}")
+        return
+
+    effect(request_id, result_kind, text=answer)
+
+
+def main():
+    prefs = {}
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+            continue
+
+        request_id = message.get("id")
+        method = message.get("method")
+
+        if method == "initialize":
+            prefs = message.get("params", {}).get("preferences", {})
+            reply(request_id, {"protocol_version": PROTOCOL_VERSION, "commands": list(COMMANDS)})
+        elif method == "shutdown":
+            reply(request_id, {})
+            return
+        elif method == "command.run":
+            params = message.get("params", {})
+            command = params.get("command")
+            if command not in COMMANDS:
+                send({"jsonrpc": "2.0", "id": request_id,
+                      "error": {"code": -32601, "message": f"Unknown command {command}"}})
+                continue
+            run_command(request_id, command, (params.get("query") or "").strip(), prefs)
+        elif method is not None and not method.startswith("$/"):
+            send({"jsonrpc": "2.0", "id": request_id,
+                  "error": {"code": -32601, "message": f"Unknown method {method}"}})
+
+
+if __name__ == "__main__":
+    main()
