@@ -727,7 +727,7 @@ impl Surface {
                     }
                     Activation::NeedsArgument(id) => self.await_argument(&id, catalog),
                     Activation::RunExtension { ext, cmd } => {
-                        self.start_extension(catalog, runner, &ext, &cmd);
+                        self.start_extension(catalog, runner, store.map(AsRef::as_ref), &ext, &cmd);
                     }
                     Activation::OpenPreferences => {
                         self.open_preferences(store);
@@ -881,6 +881,7 @@ impl Surface {
         &mut self,
         catalog: &Catalog,
         runner: Option<&extensions::Runner>,
+        store: Option<&Store>,
         ext: &str,
         cmd: &str,
     ) {
@@ -896,7 +897,11 @@ impl Surface {
             return;
         };
 
-        runner.run(installed, cmd);
+        // Resolved here because the store lives on this thread, and a
+        // secret is read once rather than travelling as a key the worker
+        // would have to look up.
+        let preferences = extensions::resolve_preferences(installed, store);
+        runner.run(installed, cmd, preferences);
         self.awaiting_extension = true;
         self.show_message(&format!("Running {}…", installed.manifest.name));
     }

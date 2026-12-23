@@ -123,9 +123,61 @@ pub enum Finished {
     Failed(String),
 }
 
+/// Resolves the values an extension's declared preferences currently have.
+///
+/// Runs on the main thread because the store does: `Store` holds a rusqlite
+/// connection and the launcher shares one behind an `Rc`. The worker gets
+/// the finished map, which is also why a secret is read once here rather
+/// than travelling as a key the worker would have to look up.
+///
+/// Until this existed the launcher sent `BTreeMap::new()` — an empty map —
+/// to every extension, so a declared preference reached nobody. An
+/// extension needing an API key could be installed, prompted for, and
+/// stored in the Keychain, and still start with nothing.
+#[must_use]
+pub fn resolve_preferences(
+    installed: &Installed,
+    store: Option<&Store>,
+) -> BTreeMap<String, serde_json::Value> {
+    use kestrel_ext::manifest::{DefaultValue, Kind};
+
+    let id = &installed.manifest.id;
+    let mut resolved = BTreeMap::new();
+
+    for preference in &installed.manifest.preferences {
+        let value = if matches!(preference.kind, Kind::Secret) {
+            // A missing secret is ordinary: the owner may not have supplied
+            // it yet. The extension is the one that decides whether it can
+            // work without it, and says so in its own words.
+            kestrel_platform::keychain::read(id, &preference.id)
+                .ok()
+                .map(serde_json::Value::String)
+        } else {
+            store
+                .and_then(|store| store.extension_preference_value(id, &preference.id).ok())
+                .flatten()
+                .map(|stored| {
+                    serde_json::from_str(&stored).unwrap_or(serde_json::Value::String(stored))
+                })
+                .or_else(|| {
+                    preference.default.as_ref().map(|default| match default {
+                        DefaultValue::Text(text) => serde_json::Value::String(text.clone()),
+                        DefaultValue::Integer(number) => serde_json::Value::from(*number),
+                        DefaultValue::Boolean(flag) => serde_json::Value::Bool(*flag),
+                    })
+                })
+        };
+        if let Some(value) = value {
+            resolved.insert(preference.id.clone(), value);
+        }
+    }
+    resolved
+}
+
 struct Job {
     extension: Installed,
     command: String,
+    preferences: BTreeMap<String, serde_json::Value>,
     timeout: Duration,
 }
 
@@ -173,10 +225,16 @@ impl Runner {
 
     /// Asks for a command to run. Dropped silently if the worker is gone,
     /// which `take` then reports as nothing arriving.
-    pub fn run(&self, extension: &Installed, command: &str) {
+    pub fn run(
+        &self,
+        extension: &Installed,
+        command: &str,
+        preferences: BTreeMap<String, serde_json::Value>,
+    ) {
         let _ = self.jobs.send(Job {
             extension: extension.clone(),
             command: command.to_owned(),
+            preferences,
             timeout: extension.timeout(command),
         });
     }
@@ -206,7 +264,7 @@ async fn run(supervisor: &Supervisor, job: Job) -> Finished {
     };
 
     let hello = match process
-        .request(initialize(&host, &extension, &BTreeMap::new()), job.timeout)
+        .request(initialize(&host, &extension, &job.preferences), job.timeout)
         .await
     {
         Ok(mut replies) => replies.recv().await,
@@ -289,7 +347,7 @@ mod tests {
             root: example("hello-bash"),
         };
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "hello");
+        runner.run(&installed, "hello", BTreeMap::new());
 
         // Waits for the worker rather than for a fixed time: a sleep here
         // would pass or fail on how busy the machine is.
@@ -366,7 +424,7 @@ mod tests {
             root: root.to_path_buf(),
         };
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "echo");
+        runner.run(&installed, "echo", BTreeMap::new());
 
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let finished = loop {
@@ -383,6 +441,101 @@ mod tests {
         match finished {
             Finished::Effect(Effect::CopyText { text }) => assert_eq!(text, "Xin chào"),
             other => panic!("expected a copy-text effect, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_declared_preference_reaches_the_extension() {
+        // The launcher passed BTreeMap::new() to every extension, so a
+        // declared preference reached nobody: an extension needing an API
+        // key could be installed, prompted for and stored in the Keychain,
+        // and still start with nothing. This drives the whole chain —
+        // manifest declaration, resolution, handshake — and makes the
+        // extension report what it was actually handed.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("bin")).expect("bin/");
+        std::fs::write(
+            root.join("kestrel-extension.toml"),
+            "schema_version = 1\n\
+             id = \"dev.test.prefs\"\n\
+             name = \"Prefs\"\n\
+             version = \"1.0.0\"\n\
+             executable = \"bin/run\"\n\n\
+             [[commands]]\n\
+             id = \"show\"\n\
+             title = \"Show\"\n\
+             mode = \"action\"\n\n\
+             [[preferences]]\n\
+             id = \"model\"\n\
+             title = \"Model\"\n\
+             type = \"string\"\n\
+             default = \"anthropic/claude-sonnet-4\"\n",
+        )
+        .expect("the manifest");
+
+        let script = root.join("bin/run");
+        std::fs::write(
+            &script,
+            "#!/usr/bin/env python3\n\
+             import json, sys\n\
+             model = '<none>'\n\
+             for line in sys.stdin:\n\
+             \x20   line = line.strip()\n\
+             \x20   if not line:\n\
+             \x20       continue\n\
+             \x20   msg = json.loads(line)\n\
+             \x20   method = msg.get('method')\n\
+             \x20   if method == 'initialize':\n\
+             \x20       prefs = msg.get('params', {}).get('preferences', {})\n\
+             \x20       model = prefs.get('model', '<missing>')\n\
+             \x20       out = {'protocol_version': 1, 'commands': ['show']}\n\
+             \x20   elif method == 'shutdown':\n\
+             \x20       print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':{}}), flush=True)\n\
+             \x20       break\n\
+             \x20   else:\n\
+             \x20       out = {'effect': {'kind': 'show-message', 'message': model}}\n\
+             \x20   print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':out}), flush=True)\n",
+        )
+        .expect("the script");
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("executable");
+
+        let installed = Installed {
+            manifest: read_manifest(root).expect("the manifest should parse"),
+            root: root.to_path_buf(),
+        };
+        // No store, so the declared default is what should travel.
+        let preferences = resolve_preferences(&installed, None);
+        assert_eq!(
+            preferences.get("model").and_then(serde_json::Value::as_str),
+            Some("anthropic/claude-sonnet-4"),
+            "the default should resolve before anything is sent"
+        );
+
+        let runner = Runner::start().expect("the worker should start");
+        runner.run(&installed, "show", preferences);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let finished = loop {
+            if let Some((_, finished)) = runner.take() {
+                break finished;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the extension never answered"
+            );
+            std::thread::yield_now();
+        };
+
+        match finished {
+            Finished::Effect(Effect::ShowMessage { message }) => {
+                assert_eq!(
+                    message, "anthropic/claude-sonnet-4",
+                    "the extension should have been handed the preference"
+                );
+            }
+            other => panic!("expected the model echoed back, got {other:?}"),
         }
     }
 
