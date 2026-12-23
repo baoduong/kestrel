@@ -407,6 +407,21 @@ stories are built is a rewrite, not a refactor.
     permission, and `probe_expansion` reports each permission's state and what it gates.
 - [X] T145 Run `./scripts/check.sh` clean in a single run with no suppressed warnings and no `#[ignore]` added to go green (Principle II quality gates)
 - [ ] T146 Run the full [quickstart.md](./quickstart.md) scenario suite and record results
+  - **Ran 2026-12-23, everything that does not need a person at the keyboard:**
+    - 4b layout accuracy — measured. 21/35 placements honoured. SC-011 fails as written and
+      cannot pass; three applications report `AXSize` settable and clamp anyway. See D-26.
+    - 4e multi-display — PASS, including the second display at negative y.
+    - 6a/6b extensions — PASS. All three reference extensions run and answer.
+    - 6d isolation conformance harness — PASS (3 + 1).
+    - 6f secrets never land on disk — PASS, the sweep stays inside its own service.
+    - 7a Principle I — PASS. No `URLSession`, `reqwest`, `TcpStream`, `WKWebView` or `UdpSocket`
+      anywhere in the sources.
+    - 7b budgets — PASS, `budgets.sh` exits 0.
+    - 7e build hygiene — PASS. `check.sh` exits 0, 254 tests, no `#[allow]`, no `#[ignore]`.
+    - Previously measured and still standing: 1g panel latency p95 0.73ms, 1h idle 0.545% of one
+      core over 600s, SC-006 peak 18.6 MB.
+  - **Left for the owner**, because each needs a person at a keyboard on a real machine:
+    1a-1f, 2, 3a-3d, 4a, 4c, 4d, 5, 6c, 6e, 7c (T143), 7d (T144).
   - Scenario 3e (crash durability) is already covered by automated tests —
     `committed_snippets_survive_kill_during_next_write` and
     `corrupted_file_is_preserved_and_replaced_*`. Do NOT run 3e's shell commands by hand: they

@@ -392,6 +392,37 @@ would have been both wrong and far more than FR-013 needs.
 The install instructions now say to relaunch after granting, because nothing in the panel can
 tell the owner that the permission they just gave will not apply until it does.
 
+### D-26: SC-011 asks applications for something they do not give
+
+SC-011 wants layout commands within one point of the correct target for 100% of resizable
+windows. Measured against the applications actually running: 21 of 35 placements honoured,
+with three refusing.
+
+What the three do, from the harness's own numbers on a two-display arrangement whose second
+display sits at negative y:
+
+- **TextEdit** lands at 673x439 for every layout, the size it already was. It does not resize.
+- **System Settings** is always 740 points wide, whatever it is asked. Its height follows
+  exactly, so only the width is fixed.
+- **Finder** asks 1131 and gets 1129, a flat two-point shortfall on that display.
+
+Every requested rect was arithmetically correct for its visible frame; `kestrel-core`'s layout
+tests prove that arithmetic with no application in the way. "Resizable" in SC-011 can only mean
+`AXSize` reports itself settable, and all three report exactly that and then clamp. FR-038 already
+says an application may clamp, snap or refuse, so SC-011 contradicts it: no launcher can pass that
+line, and padding the count to reach 100% would be reporting the applications' behaviour as the
+launcher's.
+
+The harness now reports placements honoured and names what each refusing application did, and says
+SC-011 fails as written rather than claiming a pass. Same shape as D-21, where SC-006's "100
+commands" could not be reproduced against nine.
+
+Three faults in the harness were fixed before this conclusion was trusted, each of which had made
+the number worse than the truth: it tested non-resizable windows that SC-011 excludes, it counted
+any adjustment as a failure rather than applying the one-point tolerance the criterion grants, and
+`display_of(...).unwrap_or(0)` gave windows on no display the primary's target and then reported
+the resulting thousand-point move as a placement error. 16/40 became 21/35.
+
 **S-04 scoreboard**: secure field, terminal and standard field measured; the Telex session still
 owed. Both of those need a second application the probe cannot focus for itself.
 

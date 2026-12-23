@@ -252,6 +252,23 @@ pub fn is_full_screen(window: &AXUIElement) -> bool {
         .is_some_and(|flag| flag.as_bool())
 }
 
+/// Whether the window's size can be set at all.
+///
+/// SC-011 is about resizable windows. An application that fixes its size
+/// refuses every layout by design, and counting that as a placement error
+/// measures the application rather than the arithmetic; Scenario 4d covers
+/// those windows separately.
+#[must_use]
+pub fn is_resizable(window: &AXUIElement) -> bool {
+    let key = CFString::from_static_str(SIZE);
+    // objc2 keeps its `Boolean` alias private; it is this.
+    let mut settable: u8 = 0;
+    // SAFETY: the key outlives the call and `settable` is live and writable.
+    // A non-zero AXError means it was not written, which the check rejects.
+    let error = unsafe { window.is_attribute_settable(&key, NonNull::from(&mut settable)) };
+    error.0 == 0 && settable != 0
+}
+
 /// The window's current frame, in Cocoa coordinates.
 #[must_use]
 pub fn frame(window: &AXUIElement, mtm: MainThreadMarker) -> Option<Frame> {
