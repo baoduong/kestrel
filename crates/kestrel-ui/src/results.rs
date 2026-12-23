@@ -14,7 +14,8 @@ pub use spotlight::{FileEmptyState, empty_state_for_query, empty_state_for_scope
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSColor, NSFont, NSForegroundColorAttributeName, NSImageView, NSTextField, NSView, NSWorkspace,
+    NSColor, NSFont, NSForegroundColorAttributeName, NSImageView, NSLineBreakMode, NSTextField,
+    NSView, NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSMutableAttributedString, NSPoint, NSRange, NSRect,
@@ -68,9 +69,26 @@ impl ResultList {
             );
             let icon = NSImageView::initWithFrame(NSImageView::alloc(mtm), icon_frame);
 
-            let title = label(mtm, width * 0.52, y + 8.0, 17.0, true);
+            // A title loses its end; a path loses its middle, which keeps the
+            // volume root and the containing folder, the two parts that say
+            // where the file actually is.
+            let title = label(
+                mtm,
+                width * 0.52,
+                y + 8.0,
+                17.0,
+                true,
+                NSLineBreakMode::ByTruncatingTail,
+            );
             title.setFrameOrigin(NSPoint::new(PADDING + ICON_SIZE + 12.0, y + 8.0));
-            let subtitle = label(mtm, width * 0.38, y + 8.0, 13.0, false);
+            let subtitle = label(
+                mtm,
+                width * 0.38,
+                y + 8.0,
+                13.0,
+                false,
+                NSLineBreakMode::ByTruncatingMiddle,
+            );
             subtitle.setFrameOrigin(NSPoint::new(width * 0.58, y + 10.0));
 
             container.addSubview(&icon);
@@ -99,6 +117,7 @@ impl ResultList {
     pub fn set_rows(&mut self, rows: &[Row]) {
         self.shown = rows.len().min(VISIBLE_ROWS);
         self.selected = 0;
+        self.indent_titles(true);
 
         for index in 0..VISIBLE_ROWS {
             if let Some(row) = rows.get(index) {
@@ -120,6 +139,7 @@ impl ResultList {
     pub fn set_message(&mut self, message: &str) {
         self.shown = 0;
         self.selected = 0;
+        self.indent_titles(false);
         for index in 0..VISIBLE_ROWS {
             self.subtitles[index].setStringValue(&NSString::from_str(""));
             self.icons[index].setImage(None);
@@ -138,6 +158,7 @@ impl ResultList {
     pub fn set_file_search_state(&mut self, state: FileEmptyState) {
         self.shown = 0;
         self.selected = 0;
+        self.indent_titles(false);
         for index in 0..VISIBLE_ROWS {
             self.icons[index].setImage(None);
             let (title, subtitle) = if index == 0 {
@@ -172,6 +193,23 @@ impl ResultList {
     #[must_use]
     pub fn selected(&self) -> Option<usize> {
         (self.shown > 0).then_some(self.selected)
+    }
+
+    /// Moves the titles in or out of the icon gutter.
+    ///
+    /// A message has no icon, so leaving it in the gutter indents it like a
+    /// result whose icon failed to load rather than reading as a statement
+    /// about the search.
+    fn indent_titles(&self, for_rows: bool) {
+        let x = if for_rows {
+            PADDING + ICON_SIZE + 12.0
+        } else {
+            PADDING
+        };
+        for title in &self.titles {
+            let y = title.frame().origin.y;
+            title.setFrameOrigin(NSPoint::new(x, y));
+        }
     }
 
     /// Selection is shown by text colour rather than a highlight bar. A bar
@@ -237,6 +275,7 @@ fn label(
     y: f64,
     size: f64,
     leading: bool,
+    truncation: NSLineBreakMode,
 ) -> Retained<NSTextField> {
     let x = if leading { PADDING } else { 0.0 };
     let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, ROW_HEIGHT - 10.0));
@@ -248,5 +287,10 @@ fn label(
     field.setSelectable(false);
     field.setFont(Some(&NSFont::systemFontOfSize(size)));
     field.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    // Without these a label that does not fit is cut at whatever character
+    // lands on the edge, with nothing to say it was cut — a path ending in
+    // "/Downloads/session-" reads as a real name.
+    field.setUsesSingleLineMode(true);
+    field.setLineBreakMode(truncation);
     field
 }

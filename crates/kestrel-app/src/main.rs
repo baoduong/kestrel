@@ -790,7 +790,9 @@ impl Surface {
                 title: file_label(path),
                 subtitle: Some(path.to_string_lossy().into_owned()),
                 highlights: Vec::new(),
-                icon_path: None,
+                // iconForFile answers for any path, not just bundles, so a
+                // document shows its own icon for the cost of passing it.
+                icon_path: Some(path.to_string_lossy().into_owned()),
             })
             .collect();
         self.shown = paths

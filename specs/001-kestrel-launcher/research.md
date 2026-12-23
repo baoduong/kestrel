@@ -378,6 +378,20 @@ query per keystroke corrupted the last one, was also wrong; `--type` reproduces 
 still finds the file. What the probe cannot reproduce is its own privileges, which is the one
 difference that mattered.
 
+### D-25: a TCC grant does not reach a process that already asked
+
+Declaring the folder usage strings made macOS prompt, the owner allowed Downloads, and file
+search still returned nothing. Quitting and relaunching fixed it: the grant does not reach a
+Spotlight connection the process opened before the answer existed.
+
+Terminal is the control that settles what was needed. It cannot read `TCC.db`, so it has no Full
+Disk Access — and `probe_files`, running under it, finds files in Downloads every time. Folder
+access is sufficient for metadata queries; Full Disk Access is not required, and asking for it
+would have been both wrong and far more than FR-013 needs.
+
+The install instructions now say to relaunch after granting, because nothing in the panel can
+tell the owner that the permission they just gave will not apply until it does.
+
 **S-04 scoreboard**: secure field, terminal and standard field measured; the Telex session still
 owed. Both of those need a second application the probe cannot focus for itself.
 
