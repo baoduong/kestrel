@@ -151,9 +151,9 @@ fn main() {
             scanner.request();
         }
 
-        // An extension answered. Shown only while the panel is open and
-        // still waiting: a result arriving after the owner moved on has
-        // nowhere to go and nothing to say.
+        // An extension answered. Collected whether or not the panel is
+        // open: the worker does not stop because the owner looked away,
+        // and the answer is held for the next summon rather than dropped.
         if let Some((command, finished)) = runner.as_ref().and_then(extensions::Runner::take) {
             surface.show_extension_result(&command, finished);
         }
@@ -684,10 +684,16 @@ impl Surface {
         // perfect, and one of them was not: clicking away left the panel
         // showing a finished translation, and Control-Space brought it
         // back instead of a fresh search.
+        // Work in flight keeps what it was started on. Re-reading would
+        // replace it with whatever is selected now — nothing, usually,
+        // because the owner clicked away — and Cmd-V would then paste the
+        // answer somewhere other than over the text it answers.
+        let busy = self.awaiting_extension.is_some() || self.held.is_some();
+        let carried = busy.then(|| self.selection.clone()).flatten();
         self.reset();
         // Read before the panel appears, and only here: this is the last
         // moment the application underneath is still the one in front.
-        self.selection = focus::selected_text();
+        self.selection = carried.or_else(focus::selected_text);
         self.panel.show(mtm);
         self.open = true;
         self.refresh(catalog, store);
