@@ -213,7 +213,13 @@ pub fn frontmost_bundle_id() -> Option<String> {
     Some(app.bundleIdentifier()?.to_string())
 }
 
-pub(crate) fn frontmost_pid() -> Option<libc::pid_t> {
+/// The process identifier of whatever application is in front.
+///
+/// Public because a caller that has just hidden the panel needs to know
+/// when focus has actually gone back, and `orderOut` returns long before
+/// that happens.
+#[must_use]
+pub fn frontmost_pid() -> Option<libc::pid_t> {
     let workspace = NSWorkspace::sharedWorkspace();
     let app = workspace.frontmostApplication()?;
     Some(app.processIdentifier())

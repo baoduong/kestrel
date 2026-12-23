@@ -1024,8 +1024,14 @@ impl Surface {
     /// focus, and the application underneath only has it again once this
     /// is out of the way. Typing over a selection replaces it, which is
     /// what makes this a replacement rather than an insertion.
+    ///
+    /// `orderOut` returns before the window server has moved focus, so the
+    /// wait is not politeness — pasting immediately sends Cmd-V while
+    /// Kestrel still holds it, and the text lands in the panel that is on
+    /// its way out instead of in the owner's document.
     fn replace_selection(&mut self, answer: &str) {
         self.dismiss();
+        wait_for_focus_to_return();
         if let Err(error) = insertion::insert(answer, 0) {
             eprintln!("kestrel: {error}");
             logging::record(&logging::Event::FeatureFailure(
@@ -1659,6 +1665,37 @@ fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
         .count()
         .saturating_sub(resolved.caret_utf16);
     (resolved.text, caret_from_end)
+}
+
+/// Blocks until the frontmost application is no longer this one.
+///
+/// Hiding a window is a request, not an event: `orderOut` returns at once
+/// and the window server moves focus afterwards. Anything that must land in
+/// the application underneath has to wait for that, and the only honest
+/// signal is the frontmost process changing.
+///
+/// Gives up after a short deadline rather than hanging. A paste that goes
+/// to the wrong place is bad; a launcher that stops responding is worse.
+fn wait_for_focus_to_return() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_millis(600);
+    const STEP: std::time::Duration = std::time::Duration::from_millis(20);
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    // pid_t is i32 on macOS; naming it i32 keeps libc out of this crate.
+    let ours = i32::try_from(std::process::id()).unwrap_or(-1);
+    let started = std::time::Instant::now();
+
+    while started.elapsed() < DEADLINE {
+        // Pumping rather than sleeping: the focus change is delivered to
+        // this run loop, so a sleep would wait for something that cannot
+        // arrive while it waits.
+        runloop::pump_until(mtm, STEP);
+        if focus::frontmost_pid().is_none_or(|front| front != ours) {
+            return;
+        }
+    }
 }
 
 /// Opens the store and builds the search corpus.
