@@ -1844,6 +1844,64 @@ mod tests {
     }
 
     #[test]
+    fn a_snippet_and_a_quicklink_saved_after_startup_become_searchable() {
+        // The owner created both with the CLI while Kestrel was running and
+        // got "No matches" for each. Catalog read them once at startup and
+        // only the application watcher ever re-read them, so anything saved
+        // afterwards — by the CLI or by the preferences window — did not
+        // exist as far as search was concerned until the next restart.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut store =
+            Store::open_at(dir.path().join("kestrel.db")).expect("the store should open");
+
+        // A catalog as it stands just after startup, with nothing saved yet.
+        let mut catalog = Catalog {
+            corpus: Corpus::try_from(items(&[], &[], &[], &[], &Exclusions::default()))
+                .expect("the corpus should build"),
+            installed: Vec::new(),
+            snippets: Vec::new(),
+            quicklinks: Vec::new(),
+            extensions: Vec::new(),
+            rules: Exclusions::default(),
+        };
+
+        store
+            .create_snippet(kestrel_store::SnippetDraft {
+                name: "Địa chỉ nhà",
+                body: "123 Lê Lợi",
+                keyword: None,
+                group_label: None,
+            })
+            .expect("the snippet should save");
+        store
+            .create_quicklink(kestrel_store::QuicklinkDraft {
+                name: "GitHub",
+                destination: "https://github.com",
+                opens_with: None,
+            })
+            .expect("the quicklink should save");
+
+        catalog.reload_from_store(Some(&store));
+
+        // Reaching the corpus is the claim, not merely reaching the list:
+        // the owner searched for these and the search is what failed.
+        let mut matcher = Matcher::default();
+        let found = |matcher: &mut Matcher, query: &str| {
+            !matcher
+                .search(&catalog.corpus, query, &UsageHistory::new(), 0, None)
+                .is_empty()
+        };
+        assert!(
+            found(&mut matcher, "Địa chỉ nhà"),
+            "a snippet saved after startup must be searchable without a restart"
+        );
+        assert!(
+            found(&mut matcher, "GitHub"),
+            "a quicklink saved after startup must be searchable without a restart"
+        );
+    }
+
+    #[test]
     fn rebuilding_the_corpus_fits_inside_the_summon_budget() {
         // reload_from_store now runs on every summon so a snippet saved a
         // moment ago is findable. Rebuilding the corpus is the expensive

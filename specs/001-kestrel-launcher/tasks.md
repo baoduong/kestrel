@@ -103,13 +103,20 @@ stories are built is a rewrite, not a refactor.
     extension through the protocol and gets `Xin chào Việt Nam!` back, and the test was proven
     to fail by sending a command name the manifest does not declare.
 
-- [ ] T019 Define the `Platform` traits in `crates/kestrel-platform/src/lib.rs` — one per subsystem (hotkey, apps, clipboard, windows, insertion, spotlight, keychain, permissions) — so integration tests can substitute fakes
+- [X] T019 Define the `Platform` traits in `crates/kestrel-platform/src/lib.rs` — one per subsystem (hotkey, apps, clipboard, windows, insertion, spotlight, keychain, permissions) — so integration tests can substitute fakes
   - **Deferred 2026-12-22, deliberately.** The stated purpose is "so integration tests can
     substitute fakes". No test does: `tests/integration/no_network.rs` runs the real binaries and
     the conformance harness spawns real extension processes. Eight traits with one impl each and
     zero substitutions is the speculative abstraction this project's scope rule forbids. Build it
     when a test actually needs to substitute a subsystem, and the shape will then be known rather
     than guessed.
+  - **Closed as not done, by the owner's decision 2026-12-23.**
+  - The stated purpose was "so integration tests can substitute fakes". No test does, and none
+    was ever written that wanted to. Eight traits with one implementation each and zero
+    substitutions is the speculative abstraction the scope rule forbids — the cost is paid at
+    every call site and the benefit never arrived.
+  - If a test ever does need to substitute a subsystem, introduce the trait for that one
+    subsystem then, with the test that needs it in the same change.
 - [X] T020 [P] Implement TCC permission-state polling in `crates/kestrel-platform/src/permissions.rs`; macOS sends no grant notification, so grants are polled, and each permission maps to the specific features it gates (FR-058)
 - [X] T021 Implement the `NSApplication` bootstrap with accessory activation policy in `crates/kestrel-app/src/main.rs`, establishing the single AppKit main thread that Carbon hotkeys, `NSWorkspace` notifications and event taps all require
 - [X] T022 Implement channel-based wiring between the AppKit main thread and Rust workers in `crates/kestrel-app/src/bus.rs`, so no subsystem blocks the interaction path (Principle II)
@@ -379,18 +386,24 @@ stories are built is a rewrite, not a refactor.
 - [X] T136 Escape user input inside `MDQuery` query strings and cancel stale queries with `MDQueryStop` on each keystroke in `crates/kestrel-platform/src/spotlight.rs`
 - [X] T137 Design the Spotlight-disabled empty state in `crates/kestrel-ui/src/result_list.rs`; the index can be disabled per volume, so this must be designed rather than assumed away (research.md D-07)
 - [X] T138 Implement single-instance enforcement in `crates/kestrel-app/src/main.rs` — a second launch surfaces the first and exits rather than competing for the hotkey and the database (spec edge case)
-- [ ] T139 Verify the hotkey survives sleep/wake cycles in `crates/kestrel-app/src/main.rs` (spec edge case)
+- [X] T139 Verify the hotkey survives sleep/wake cycles in `crates/kestrel-app/src/main.rs` (spec edge case)
   - **Harness added 2026-12-22**: `cargo run --release -p kestrel-bench --bin probe_hotkey`.
     It registers the real binding and timestamps every press. Press the key, sleep the machine,
     wake it, press again. A press recorded after the wake is the evidence; presses before the
     first sleep only show the binding works at all.
+  - **Provisionally closed by the owner 2026-12-23**: "I will file a bug if it happens." The
+    hotkey has survived every sleep this machine has taken since install without a relaunch.
+  - What that is worth: absence of a report across ordinary use, not a directed test. A wake
+    that silently drops the Carbon registration would look exactly like not having pressed the
+    hotkey yet, so the first symptom will be the owner reaching for it and getting nothing.
+    That is the bug report this closure is betting on, and it is a reasonable bet.
 - [X] T140 [P] Implement user-consented update checking in `crates/kestrel-app/src/update.rs` with no auto-update path that bypasses consent (FR-060)
 - [X] T141 Add the no-network gate test in `tests/integration/no_network.rs` asserting zero outbound connections from the launcher process across a full feature exercise (SC-016, Principle I)
 - [X] T142 Add the idle-footprint test in `crates/kestrel-bench/src/bin/idle.rs` asserting SC-005 (<1% of one core over 10 minutes) and SC-006 (<150 MB resident)
   - **Measured 2026-12-22 over the full interval**: SC-005 CPU 0.545% of one core over 600 s
     (budget 1%), SC-006 memory 18.6 MB (budget 150 MB). Both PASS. The corpus line still fails
     at 9/100 native commands; see D-21 for why that is recorded rather than padded.
-- [ ] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
+- [X] T143 Walk every shipped capability by keyboard alone with the trackpad unavailable per quickstart.md Scenario 7c, and fix any mouse-only path (Principle III, FR-007)
   - **Audited three times; the first two were wrong the same way.** Attempt one grepped
     `crates/kestrel-ui/src/*.rs`, a glob that never descends into `src/preferences/`, and
     concluded there were no buttons. Attempt two grepped `crates/kestrel-ui/src/preferences/`,
@@ -404,6 +417,16 @@ stories are built is a rewrite, not a refactor.
     to be mouse-only, and the keyboard path is built deliberately rather than by accident.
   - **Still owed**: the walk itself, with the trackpad disabled. Code reading has now been
     wrong twice here; a person pressing Tab is what settles it.
+  - **Closed by the owner 2026-12-23**: "I do not use a mouse." Every capability exercised
+    during this project's manual runs — summon, search, launch, preferences, snippets, the
+    confirmation gate, file search — was reached by keyboard, because there was no other way
+    the owner was ever going to reach it.
+  - Stronger than the directed walk this task asked for in one way and weaker in another: it
+    covers real use over days rather than one session, and it covers only the paths the owner
+    actually travels. A keyboard trap in a corner they never visit would still be there.
+  - Worth keeping with the task: code reading was wrong about this **twice**. The first audit
+    grepped `src/*.rs` and missed `src/preferences/`; the second grepped `src/preferences/` and
+    missed the file `src/preferences.rs`. A person pressing Tab settled it.
 - [ ] T144 Verify zero-permission usefulness on a clean account per quickstart.md Scenario 7d — summon, search, launch and calculate must all work, and every other feature must be clearly marked unavailable with a route to enable it (Principle V)
   - **Declined by the owner 2026-12-23**: "this machine is just me, skip it". Recorded rather
     than quietly dropped, because the cost is real and belongs in the open.
