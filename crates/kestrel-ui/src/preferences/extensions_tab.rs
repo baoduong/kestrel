@@ -76,6 +76,65 @@ pub fn rows(extensions: &[Extension]) -> Vec<Row> {
         .collect()
 }
 
+/// One configurable setting: which extension it belongs to, its id, and
+/// whether its value belongs in the Keychain rather than the database.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub extension_id: String,
+    pub extension_name: String,
+    pub preference_id: String,
+    pub title: String,
+    pub kind: kestrel_ext::manifest::Kind,
+}
+
+impl Setting {
+    /// Whether this value belongs in the Keychain rather than the database.
+    #[must_use]
+    pub fn is_secret(&self) -> bool {
+        matches!(self.kind, kestrel_ext::manifest::Kind::Secret)
+    }
+}
+
+impl Setting {
+    /// What the popup shows. The extension's name leads because the owner
+    /// is looking for the key belonging to a named extension, not for a bare
+    /// preference id.
+    #[must_use]
+    pub fn label(&self) -> String {
+        format!("{} — {}", self.extension_name, self.title)
+    }
+}
+
+/// Every setting every installed extension declares, in list order.
+///
+/// Reading each manifest rather than the database because the manifest is
+/// what declares a preference; the database only holds what has been set.
+#[must_use]
+pub fn settings(extensions: &[Extension]) -> Vec<Setting> {
+    extensions
+        .iter()
+        .filter_map(|extension| {
+            let root = std::path::Path::new(&extension.install_path);
+            let text = std::fs::read_to_string(root.join("kestrel-extension.toml")).ok()?;
+            let manifest = kestrel_ext::manifest::Manifest::parse(&text).ok()?;
+            Some((extension, manifest))
+        })
+        .flat_map(|(extension, manifest)| {
+            manifest
+                .preferences
+                .into_iter()
+                .map(|preference| Setting {
+                    extension_id: extension.id.clone(),
+                    extension_name: extension.name.clone(),
+                    preference_id: preference.id,
+                    title: preference.title,
+                    kind: preference.kind,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// What an empty list should say.
 ///
 /// Not "the feature has not shipped": it has. The owner has installed
@@ -217,6 +276,58 @@ mod tests {
     }
 
     #[test]
+    fn every_declared_setting_is_offered_and_a_secret_is_marked_as_one() {
+        // The popup is the only place a value can be entered, so a
+        // preference missing from this list is a preference nobody can set.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(dir.path().join("bin")).expect("bin/");
+        std::fs::write(dir.path().join("bin/run"), "#!/bin/sh\nexit 0\n").expect("the script");
+        std::fs::write(
+            dir.path().join("kestrel-extension.toml"),
+            "schema_version = 1\n\
+             id = \"dev.example.ai\"\n\
+             name = \"Dịch thuật\"\n\
+             version = \"1.0.0\"\n\
+             executable = \"bin/run\"\n\n\
+             [[commands]]\n\
+             id = \"go\"\n\
+             title = \"Go\"\n\
+             mode = \"action\"\n\n\
+             [[preferences]]\n\
+             id = \"api_key\"\n\
+             title = \"API key\"\n\
+             type = \"secret\"\n\
+             required = true\n\n\
+             [[preferences]]\n\
+             id = \"model\"\n\
+             title = \"Model\"\n\
+             type = \"string\"\n",
+        )
+        .expect("the manifest");
+
+        let mut extension = extension("Dịch thuật", true, None);
+        extension.id = "dev.example.ai".to_owned();
+        extension.install_path = dir.path().to_string_lossy().into_owned();
+
+        let offered = settings(&[extension]);
+        assert_eq!(
+            offered.len(),
+            2,
+            "both declared preferences should be offered"
+        );
+        assert!(
+            offered[0].is_secret(),
+            "the API key belongs in the Keychain"
+        );
+        assert!(!offered[1].is_secret(), "the model does not");
+        assert_eq!(
+            offered[0].label(),
+            "Dịch thuật — API key",
+            "the owner looks for the extension's name, not the preference id"
+        );
+    }
+
+    #[test]
     fn a_disabled_extension_says_so_in_its_own_row() {
         // The list is what the owner scans; an extension silently not running
         // is exactly what they are looking for.
@@ -311,6 +422,10 @@ struct ControllerState {
     toggle: Retained<NSButton>,
     remove: Retained<NSButton>,
     status: Retained<objc2_app_kit::NSTextField>,
+    /// Every setting the installed extensions declare, in the popup's order.
+    settings: RefCell<Vec<Setting>>,
+    chooser: Retained<objc2_app_kit::NSPopUpButton>,
+    value: Retained<objc2_app_kit::NSTextField>,
     /// The extension the owner has asked to remove, waiting for the separate
     /// confirm button. Cleared by anything else, so a stale arming cannot
     /// remove something the owner has since moved away from.
@@ -350,6 +465,78 @@ define_class!(
     }
 
     impl ExtensionsController {
+        /// Stores one value: a secret in the Keychain, anything else in the
+        /// database, chosen from the manifest's declared type rather than
+        /// from anything the owner has to get right.
+        ///
+        /// Until this existed the only way to set a preference was the CLI,
+        /// and before that there was no way at all — `submit_secret` and
+        /// `has_stored_value` sat here with no caller while an extension
+        /// that needed an API key could never be told one.
+        #[unsafe(method(saveSetting:))]
+        fn save_setting(&self, _sender: &AnyObject) {
+            let state = self.ivars();
+            *state.armed.borrow_mut() = None;
+
+            let settings = state.settings.borrow();
+            let chosen = usize::try_from(state.chooser.indexOfSelectedItem())
+                .ok()
+                .and_then(|index| settings.get(index));
+            let Some(setting) = chosen else {
+                state
+                    .status
+                    .setStringValue(&NSString::from_str("No setting to save."));
+                return;
+            };
+
+            let value = state.value.stringValue().to_string();
+            if value.is_empty() {
+                state.status.setStringValue(&NSString::from_str(
+                    "Type a value first. Clearing a setting is not the same as leaving it unset.",
+                ));
+                return;
+            }
+
+            let saved = if setting.is_secret() {
+                keychain::store(&setting.extension_id, &setting.preference_id, &value)
+                    .map_err(|error| error.to_string())
+            } else {
+                match crate::extension_install::preference_kind(&setting.kind) {
+                    kestrel_store::extensions::PreferenceKind::Public(kind) => state
+                        .extensions
+                        .store
+                        .set_public_extension_preference(
+                            &setting.extension_id,
+                            &setting.preference_id,
+                            kind,
+                            &value,
+                        )
+                        .map_err(|error| error.to_string()),
+                    kestrel_store::extensions::PreferenceKind::Secret => {
+                        Err("declared secret but not routed to the Keychain".to_owned())
+                    }
+                }
+            };
+
+            match saved {
+                // The field is cleared either way: a key left on screen is
+                // a key somebody can read over a shoulder, and a stale
+                // value invites saving it to the next setting by accident.
+                Ok(()) => {
+                    state.value.setStringValue(&NSString::from_str(""));
+                    state
+                        .status
+                        .setStringValue(&NSString::from_str(&format!("Saved {}", setting.title)));
+                }
+                Err(error) => {
+                    state.value.setStringValue(&NSString::from_str(""));
+                    state
+                        .status
+                        .setStringValue(&NSString::from_str(&format!("Could not save: {error}")));
+                }
+            }
+        }
+
         #[unsafe(method(toggleSelected:))]
         fn toggle_selected(&self, _sender: &AnyObject) {
             let state = self.ivars();
@@ -463,6 +650,51 @@ fn refresh_toggle(extensions: &Extensions, table: &NSTableView, toggle: &NSButto
     toggle.setEnabled(act.is_some());
 }
 
+/// The row that edits one setting: which one, its new value, and Save.
+///
+/// The popup lists every installed extension's declared settings rather
+/// than the selected row's, so nothing has to stay in step with the
+/// table's selection — the one thing here that would need a delegate and
+/// could silently fall out of date.
+fn setting_editor(
+    mtm: MainThreadMarker,
+    width: f64,
+    y: f64,
+    declared: &[Setting],
+) -> (
+    Retained<objc2_app_kit::NSPopUpButton>,
+    Retained<objc2_app_kit::NSTextField>,
+    Retained<NSButton>,
+) {
+    let labels: Vec<String> = declared.iter().map(Setting::label).collect();
+    let titles: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let chooser = widgets::popup(
+        mtm,
+        NSRect::new(
+            NSPoint::new(0.0, y),
+            NSSize::new(width * 0.5 - ROW_GAP, widgets::ROW_HEIGHT),
+        ),
+        &titles,
+    );
+    let value = widgets::text_field(
+        mtm,
+        NSRect::new(
+            NSPoint::new(width * 0.5, y),
+            NSSize::new(width * 0.5 - BUTTON_WIDTH - ROW_GAP, widgets::ROW_HEIGHT),
+        ),
+        "Value",
+    );
+    let save = widgets::push_button(
+        mtm,
+        NSRect::new(
+            NSPoint::new(width - BUTTON_WIDTH, y),
+            NSSize::new(BUTTON_WIDTH, widgets::ROW_HEIGHT),
+        ),
+        "Save",
+    );
+    (chooser, value, save)
+}
+
 /// The row of actions: toggle, ask, and the separate confirm.
 ///
 /// Three buttons rather than two because the confirm must not be the button
@@ -555,6 +787,10 @@ impl ExtensionsSection {
         y -= widgets::ROW_HEIGHT + ROW_GAP;
         let [toggle, ask, remove] = buttons(mtm, y);
 
+        y -= widgets::ROW_HEIGHT + ROW_GAP;
+        let declared = settings(&extensions.installed.borrow());
+        let (chooser, value, save) = setting_editor(mtm, width, y, &declared);
+
         y -= 16.0 + ROW_GAP;
         let status = widgets::label(
             mtm,
@@ -569,6 +805,9 @@ impl ExtensionsSection {
             toggle: toggle.clone(),
             remove: remove.clone(),
             status: status.clone(),
+            settings: RefCell::new(declared),
+            chooser: chooser.clone(),
+            value: value.clone(),
             armed: RefCell::new(None),
         });
         let controller: Retained<ExtensionsController> =
@@ -592,9 +831,11 @@ impl ExtensionsSection {
             ask.setAction(Some(sel!(askToRemove:)));
             remove.setTarget(Some(target));
             remove.setAction(Some(sel!(confirmRemove:)));
+            save.setTarget(Some(target));
+            save.setAction(Some(sel!(saveSetting:)));
         }
 
-        super::chain_key_views(&[&table, &toggle, &ask, &remove]);
+        super::chain_key_views(&[&table, &toggle, &ask, &remove, &chooser, &value, &save]);
 
         refresh_toggle(&controller.ivars().extensions, &table, &toggle);
 
@@ -607,6 +848,9 @@ impl ExtensionsSection {
         view.addSubview(&toggle);
         view.addSubview(&ask);
         view.addSubview(&remove);
+        view.addSubview(&chooser);
+        view.addSubview(&value);
+        view.addSubview(&save);
         view.addSubview(&status);
 
         Self {
