@@ -217,7 +217,9 @@ stories are built is a rewrite, not a refactor.
       does not, so `insertion::secure_input_active()` agrees with AppKit.
     - *Terminal*: settled. `cargo run --release -p kestrel-bench --bin probe_field_kind` run from
       a shell reports `Role("AXScrollArea")` → `NonStandard` → declined, which is FR-029 working.
-    - *Standard field* and *Telex session*: still owed. Both need a second application the probe
+    - *Standard field*: settled 2026-12-23 by the owner typing `@@` in a real application, after
+      moving the tap off HIDEventTap where no keystroke could decode.
+    - *Telex session*: still owed. Both need a second application the probe
       cannot focus for itself; macOS does not vend a process its own accessibility tree, so this
       cannot be closed from inside one. Run `probe_expansion`, focus the field under test within
       the 20-second window and type, including `kestrelprobe` to watch a keyword complete. Use

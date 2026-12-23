@@ -316,8 +316,25 @@ nothing distinguished "AX answered and the role was wrong" from "AX failed and U
 coerced". `diagnose()` now shows the walk reached `Role(..)`, so the answer is known to be an
 answer rather than a silence.
 
-**S-04 scoreboard**: secure field measured, terminal measured, standard field and Telex session
-still owed. Both of those need a second application the probe cannot focus for itself.
+**Fourth measurement, 2026-12-23 — the standard field, and the bug it exposed.**
+
+The owner typed `@@` in a real application and nothing expanded, in every application, with the
+tap reporting itself created and enabled and the log empty. The cause was the tap's location:
+`CGEventTapLocation::HIDEventTap`. There an event is still raw hardware — the window server has
+not applied the keyboard layout — so `CGEventKeyboardGetUnicodeString` returns nothing and every
+keystroke decodes to `None`. The buffer never filled, no keyword could match, and every layer
+downstream behaved correctly on an empty buffer.
+
+Moved to `SessionEventTap`, which sees events after layout and input-method processing. The owner
+then typed `@@` in a system-standard field and it expanded. **That point is now measured.**
+
+Worth keeping: the unit tests passed throughout, because they build a `CGEvent` and set its
+unicode payload themselves. Setting the thing under test is how a test survives the bug it was
+meant to catch — the same shape as the emoji chunking bug and `SecItemDelete`, which also passed
+everything until something real ran through them.
+
+**S-04 scoreboard**: secure field, terminal and standard field measured; the Telex session still
+owed. Both of those need a second application the probe cannot focus for itself.
 
 **To finish this spike**: run `cargo run --release -p kestrel-bench --bin probe_expansion`, then
 within the 20-second window focus each of the three remaining fields in turn and type, including
