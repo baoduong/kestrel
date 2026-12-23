@@ -60,7 +60,11 @@ impl Confirmation {
                 };
                 Outcome::Pending
             }
-            Command::Dismiss => Outcome::Cancelled,
+            // A gate asks one question; copying an answer that is not on
+            // screen is not one of its two answers.
+            Command::Dismiss | Command::CopyAnswer | Command::ReplaceSelection => {
+                Outcome::Cancelled
+            }
             Command::Activate => match self.choice {
                 Choice::Cancel => Outcome::Cancelled,
                 Choice::Confirm => Outcome::Confirmed,

@@ -625,6 +625,18 @@ struct Surface {
     /// Present only while file search is the active mode, which is what
     /// keeps file matches out of the default query (FR-013).
     files: Option<FileSearch>,
+    /// What was selected in the application underneath when the panel was
+    /// summoned.
+    ///
+    /// Captured then rather than at activation because by activation the
+    /// owner has been typing into the panel, and an application that lost
+    /// its selection in the meantime would leave a command with nothing to
+    /// work on. The panel never activates, so this reads the application
+    /// the owner was actually in.
+    selection: Option<String>,
+    /// The last answer an extension produced, kept so the owner can act on
+    /// it: Cmd-C copies it, Cmd-V puts it where the selection was.
+    answer: Option<String>,
     /// Whether the index is still gathering, which is the only reason to
     /// redraw without a keystroke: the answer arrives on its own time.
     gathering: bool,
@@ -652,11 +664,15 @@ impl Surface {
             preferences: None,
             files: None,
             gathering: false,
+            selection: None,
+            answer: None,
             file_query: String::new(),
         }
     }
 
     fn summon(&mut self, mtm: MainThreadMarker, catalog: &Catalog, store: Option<&Store>) {
+        self.selection = focus::selected_text();
+        self.answer = None;
         self.field.clear();
         self.panel.show(mtm);
         self.open = true;
@@ -673,6 +689,10 @@ impl Surface {
         self.awaiting_extension = false;
         self.files = None;
         self.gathering = false;
+        self.selection = None;
+        self.answer = None;
+        self.panel.set_answering(false);
+        self.panel.set_footer("");
         self.file_query.clear();
         self.field.set_placeholder("Search");
     }
@@ -707,7 +727,12 @@ impl Surface {
                         }
                     }
                     Command::Dismiss => self.dismiss(),
-                    Command::MoveUp | Command::MoveDown => {}
+                    // An argument is being typed; there is no answer yet
+                    // for Cmd-C or Cmd-V to act on.
+                    Command::MoveUp
+                    | Command::MoveDown
+                    | Command::CopyAnswer
+                    | Command::ReplaceSelection => {}
                 }
                 continue;
             }
@@ -725,6 +750,7 @@ impl Surface {
                         let _ = self.activate(catalog, store);
                         self.dismiss();
                     }
+                    Command::CopyAnswer | Command::ReplaceSelection => {}
                 }
                 continue;
             }
@@ -733,6 +759,17 @@ impl Surface {
                 Command::MoveDown => self.list.move_down(),
                 Command::MoveUp => self.list.move_up(),
                 Command::Dismiss => self.dismiss(),
+                Command::CopyAnswer => {
+                    if let Some(answer) = self.answer.clone() {
+                        clipboard::write_text(&answer);
+                        self.dismiss();
+                    }
+                }
+                Command::ReplaceSelection => {
+                    if let Some(answer) = self.answer.clone() {
+                        self.replace_selection(&answer);
+                    }
+                }
                 Command::Activate => match self.activate(catalog, store) {
                     Activation::Done => self.dismiss(),
                     Activation::Confirm(pending) => {
@@ -744,7 +781,21 @@ impl Surface {
                     // The text comes before the run: an extension that
                     // translates has nothing to translate otherwise.
                     Activation::RunExtension { ext, cmd } => {
-                        self.await_extension_argument(catalog, &ext, &cmd);
+                        // What the owner had selected is what they meant.
+                        // Asking them to retype it is the thing this flow
+                        // exists to avoid; the prompt is the fallback for
+                        // when there was no selection to read.
+                        match self.selection.clone() {
+                            Some(selected) => self.start_extension(
+                                catalog,
+                                runner,
+                                store.map(AsRef::as_ref),
+                                &ext,
+                                &cmd,
+                                &selected,
+                            ),
+                            None => self.await_extension_argument(catalog, &ext, &cmd),
+                        }
                     }
                     Activation::OpenPreferences => {
                         self.open_preferences(store);
@@ -967,6 +1018,23 @@ impl Surface {
         self.list.set_rows(&rows);
     }
 
+    /// Puts an answer where the owner's selection was.
+    ///
+    /// The panel is dismissed first: insertion goes to whatever holds
+    /// focus, and the application underneath only has it again once this
+    /// is out of the way. Typing over a selection replaces it, which is
+    /// what makes this a replacement rather than an insertion.
+    fn replace_selection(&mut self, answer: &str) {
+        self.dismiss();
+        if let Err(error) = insertion::insert(answer, 0) {
+            eprintln!("kestrel: {error}");
+            logging::record(&logging::Event::FeatureFailure(
+                logging::Feature::Extensions,
+                std::io::ErrorKind::Other,
+            ));
+        }
+    }
+
     /// Carries out what an extension asked the launcher to do.
     ///
     /// This is how an extension hands back an answer rather than a list: a
@@ -997,7 +1065,13 @@ impl Surface {
             }
             Effect::OpenUrl { url } => self.open_destination(command, url),
             Effect::OpenPath { path } => self.open_destination(command, path),
-            Effect::ShowMessage { message } => self.show_message(message),
+            Effect::ShowMessage { message } => {
+                self.answer = Some(message.clone());
+                self.show_message(message);
+                self.panel.set_answering(true);
+                self.panel
+                    .set_footer("⌘V  replace the selection          ⌘C  copy");
+            }
             Effect::ShowItems { items } => {
                 let titles: Vec<String> = items
                     .as_slice()
@@ -1789,9 +1863,11 @@ const fn to_frame(rect: Rect) -> Frame {
 
 /// Builds the panel and the query field and result list it contains.
 fn build_panel(mtm: MainThreadMarker) -> (Panel, QueryField, ResultList) {
-    let panel = Panel::new(mtm);
-
+    // The field is built first so the panel can share its command queue:
+    // Cmd-C and Cmd-V have to be claimed before the field editor sees them,
+    // and they must arrive in order with the navigation keys around them.
     let field = QueryField::new(mtm, PANEL_WIDTH - 36.0);
+    let panel = Panel::new(mtm, field.shared());
     field
         .view()
         .setFrameOrigin(NSPoint::new(18.0, LIST_HEIGHT + 4.0));

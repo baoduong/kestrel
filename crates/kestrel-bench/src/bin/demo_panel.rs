@@ -25,7 +25,7 @@ fn main() {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
-    let panel = Panel::new(mtm);
+    let panel = Panel::new(mtm, std::rc::Rc::default());
     panel.show(mtm);
 
     println!(

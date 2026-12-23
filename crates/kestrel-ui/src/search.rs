@@ -28,6 +28,10 @@ pub enum Command {
     MoveDown,
     Activate,
     Dismiss,
+    /// Cmd-C on an answer an extension produced.
+    CopyAnswer,
+    /// Cmd-V on the same: put it where the selection was.
+    ReplaceSelection,
 }
 
 #[derive(Default)]
@@ -169,6 +173,14 @@ impl QueryField {
     pub fn set_placeholder(&self, text: &str) {
         self.field
             .setPlaceholderString(Some(&NSString::from_str(text)));
+    }
+
+    /// The queue the panel also pushes into, so a key equivalent the field
+    /// editor would otherwise swallow arrives in the same order as the
+    /// navigation keys around it.
+    #[must_use]
+    pub fn shared(&self) -> std::rc::Rc<Shared> {
+        std::rc::Rc::clone(&self.shared)
     }
 
     pub fn clear(&self) {

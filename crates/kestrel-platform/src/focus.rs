@@ -18,6 +18,7 @@ use std::ptr::NonNull;
 /// reconstructed from their documented string values.
 const FOCUSED_ELEMENT: &str = "AXFocusedUIElement";
 const ROLE: &str = "AXRole";
+const SELECTED_TEXT: &str = "AXSelectedText";
 
 /// Roles AppKit uses for its own text controls. An application that draws its
 /// own field reports something else, most often `AXGroup` or `AXUnknown`.
@@ -73,6 +74,39 @@ pub fn focused_field() -> FieldKind {
     } else {
         FieldKind::NonStandard
     }
+}
+
+/// The text selected in whatever application is in front.
+///
+/// This is how a command acts on what the owner is looking at rather than
+/// on what they retype into a panel. Reading it through Accessibility keeps
+/// the pasteboard untouched: the alternative, sending Cmd-C and reading
+/// what lands, destroys whatever the owner had copied and cannot be undone
+/// reliably.
+///
+/// Returns nothing when Accessibility is not granted, when nothing is
+/// focused, when the focused element does not report a selection, or when
+/// the selection is empty — four situations the caller handles the same
+/// way, by asking the owner for the text instead.
+#[must_use]
+pub fn selected_text() -> Option<String> {
+    let pid = frontmost_pid()?;
+    // SAFETY: `pid` came from NSWorkspace, so it names a live process. The
+    // returned element is owned and released by CFRetained.
+    let app = unsafe { AXUIElement::new_application(pid) };
+
+    let focused = attribute(&app, FOCUSED_ELEMENT)?
+        .downcast::<AXUIElement>()
+        .ok()?;
+    let selected = attribute(&focused, SELECTED_TEXT)?
+        .downcast::<CFString>()
+        .ok()?
+        .to_string();
+
+    // An element that reports an empty selection is reporting that there is
+    // none, which is not the same as refusing to answer, but means the same
+    // thing here.
+    (!selected.trim().is_empty()).then_some(selected)
 }
 
 /// Whether the Accessibility API actually answers, rather than merely

@@ -12,32 +12,16 @@ executable = "bin/openrouter"
 
 [[commands]]
 id = "translate"
-title = "Translate and paste"
-subtitle = "Between Vietnamese and English, replacing what you were typing"
-mode = "action"
-timeout_ms = 30000
-keywords = ["dịch", "vietnamese", "english"]
-
-[[commands]]
-id = "translate-copy"
-title = "Translate and copy"
-subtitle = "Between Vietnamese and English, onto the pasteboard"
+title = "Translate"
+subtitle = "Between Vietnamese and English, on whatever is selected"
 mode = "action"
 timeout_ms = 30000
 keywords = ["dịch", "vietnamese", "english"]
 
 [[commands]]
 id = "rewrite"
-title = "Rewrite and paste"
-subtitle = "Clearer, natural English, replacing what you were typing"
-mode = "action"
-timeout_ms = 30000
-keywords = ["grammar", "english", "improve"]
-
-[[commands]]
-id = "rewrite-copy"
-title = "Rewrite and copy"
-subtitle = "Clearer, natural English, onto the pasteboard"
+title = "Rewrite"
+subtitle = "Clearer, natural English, on whatever is selected"
 mode = "action"
 timeout_ms = 30000
 keywords = ["grammar", "english", "improve"]

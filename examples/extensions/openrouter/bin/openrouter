@@ -18,11 +18,12 @@ ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 PROTOCOL_VERSION = 1
 
 # Each command's system prompt and what Kestrel should do with the answer.
+# The answer is shown, not acted on. The owner looks at it and then
+# chooses: Cmd-V to replace what they had selected, Cmd-C to copy it.
+# Deciding for them is what made four commands out of two.
 COMMANDS = {
-    "translate": ("translate", "paste-text"),
-    "translate-copy": ("translate", "copy-text"),
-    "rewrite": ("rewrite", "paste-text"),
-    "rewrite-copy": ("rewrite", "copy-text"),
+    "translate": "translate",
+    "rewrite": "rewrite",
 }
 
 PROMPTS = {
@@ -130,11 +131,14 @@ def run_command(request_id, command, query, prefs):
         effect(request_id, "show-message", message="Set a model in preferences")
         return
     if not query:
-        effect(request_id, "show-message", message="Type the text after the command")
+        effect(
+            request_id,
+            "show-message",
+            message="Select some text first, or type it after the command",
+        )
         return
 
-    kind_of_work, result_kind = COMMANDS[command]
-    system = PROMPTS[kind_of_work].format(target=prefs.get("target_language", "English"))
+    system = PROMPTS[COMMANDS[command]].format(target=prefs.get("target_language") or "English")
 
     try:
         answer = ask(model, api_key, system, query)
@@ -148,7 +152,7 @@ def run_command(request_id, command, query, prefs):
         effect(request_id, "show-message", message=f"Unexpected answer: {error}")
         return
 
-    effect(request_id, result_kind, text=answer)
+    effect(request_id, "show-message", message=answer)
 
 
 def main():

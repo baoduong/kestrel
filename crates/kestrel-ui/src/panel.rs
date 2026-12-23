@@ -7,6 +7,7 @@
 //! 100 ms budget, and a first-ever show at 21-25 ms, which is why construction
 //! must not land on the hotkey path.
 
+use objc2::DefinedClass;
 use objc2::rc::Retained;
 use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
@@ -15,6 +16,8 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
+
+use crate::search::{Command, Shared};
 
 define_class!(
     // A borderless NSPanel returns false from canBecomeKeyWindow by default and
@@ -25,6 +28,7 @@ define_class!(
     #[unsafe(super(NSPanel, NSWindow))]
     #[thread_kind = MainThreadOnly]
     #[name = "KestrelPanel"]
+    #[ivars = PanelState]
     pub struct KestrelPanel;
 
     impl KestrelPanel {
@@ -38,6 +42,33 @@ define_class!(
         #[unsafe(method(canBecomeMainWindow))]
         fn can_become_main_window(&self) -> bool {
             true
+        }
+
+        /// Claims Cmd-C and Cmd-V while an extension's answer is on screen.
+        ///
+        /// They have to be taken here. A key equivalent is matched against
+        /// the main menu and then sent to the first responder, which is the
+        /// field editor, and it copies and pastes the query text — useful
+        /// everywhere except on top of an answer the owner is deciding what
+        /// to do with. Returning false the rest of the time leaves the
+        /// editor's own behaviour exactly as it was.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &objc2_app_kit::NSEvent) -> objc2::runtime::Bool {
+            let state = self.ivars();
+            let claimed = state.answering.get()
+                && event.modifierFlags()
+                    .contains(objc2_app_kit::NSEventModifierFlags::Command);
+            if !claimed {
+                return objc2::runtime::Bool::NO;
+            }
+            let characters = event.charactersIgnoringModifiers();
+            let command = match characters.map(|c| c.to_string()).as_deref() {
+                Some("c") => Command::CopyAnswer,
+                Some("v") => Command::ReplaceSelection,
+                _ => return objc2::runtime::Bool::NO,
+            };
+            state.shared.pending.borrow_mut().push(command);
+            objc2::runtime::Bool::YES
         }
     }
 );
@@ -55,14 +86,28 @@ const VERTICAL_BIAS: f64 = 0.28;
 /// claiming the level the system reserves for alerts.
 const PANEL_LEVEL: isize = 25;
 
+/// What the panel class needs to decide whether a key equivalent is its own.
+pub struct PanelState {
+    shared: std::rc::Rc<Shared>,
+    /// Set while an answer is on screen; the only time Cmd-C and Cmd-V mean
+    /// something other than editing the query.
+    answering: std::cell::Cell<bool>,
+}
+
 pub struct Panel {
     window: Retained<KestrelPanel>,
     content: Retained<NSVisualEffectView>,
+    /// The line along the bottom naming what the keyboard can do right now.
+    ///
+    /// Empty most of the time. A footer that always shows something trains
+    /// the eye to ignore it, and the one moment it matters — an answer on
+    /// screen, waiting for Cmd-C or Cmd-V — is the moment it must be read.
+    footer: Retained<objc2_app_kit::NSTextField>,
 }
 
 impl Panel {
     /// Builds the panel and leaves it hidden.
-    pub fn new(mtm: MainThreadMarker) -> Self {
+    pub fn new(mtm: MainThreadMarker, shared: std::rc::Rc<Shared>) -> Self {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, HEIGHT));
 
         // Borderless alone cannot take key status. NonactivatingPanel is what
@@ -80,9 +125,13 @@ impl Panel {
         // superclass, so it responds to this selector with these argument
         // types, and the initializer returns an instance of the receiver's
         // class. Called on the main thread, as the MainThreadMarker proves.
+        let allocated = KestrelPanel::alloc(mtm).set_ivars(PanelState {
+            shared,
+            answering: std::cell::Cell::new(false),
+        });
         let window: Retained<KestrelPanel> = unsafe {
             msg_send![
-                KestrelPanel::alloc(mtm),
+                super(allocated),
                 initWithContentRect: frame,
                 styleMask: style,
                 backing: NSBackingStoreType::Buffered,
@@ -110,9 +159,43 @@ impl Panel {
         content.setMaterial(NSVisualEffectMaterial::HUDWindow);
         content.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         content.setState(NSVisualEffectState::Active);
+        let footer = {
+            let frame = NSRect::new(NSPoint::new(18.0, 12.0), NSSize::new(WIDTH - 36.0, 18.0));
+            let field = objc2_app_kit::NSTextField::initWithFrame(
+                objc2_app_kit::NSTextField::alloc(mtm),
+                frame,
+            );
+            field.setBezeled(false);
+            field.setDrawsBackground(false);
+            field.setEditable(false);
+            field.setSelectable(false);
+            field.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(12.0)));
+            field.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
+            field.setStringValue(&objc2_foundation::NSString::from_str(""));
+            field
+        };
+        content.addSubview(&footer);
+
         window.setContentView(Some(&content));
 
-        Self { window, content }
+        Self {
+            window,
+            content,
+            footer,
+        }
+    }
+
+    /// Names what the keyboard can do, or nothing when it can do nothing
+    /// beyond the usual.
+    pub fn set_footer(&self, text: &str) {
+        self.footer
+            .setStringValue(&objc2_foundation::NSString::from_str(text));
+    }
+
+    /// Says whether an answer is on screen, which is what makes Cmd-C and
+    /// Cmd-V belong to the panel rather than to the query field.
+    pub fn set_answering(&self, answering: bool) {
+        self.window.ivars().answering.set(answering);
     }
 
     /// The content view, for the query field and result list to attach to.
