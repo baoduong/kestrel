@@ -640,6 +640,7 @@ impl Surface {
         self.files = None;
         self.gathering = false;
         self.file_query.clear();
+        self.field.set_placeholder("Search");
     }
 
     /// Runs every key pressed since the last turn.
@@ -735,6 +736,7 @@ impl Surface {
         };
 
         self.files = Some(FileSearch::new(&scope));
+        self.field.set_placeholder("Search files");
         self.file_query.clear();
         self.shown.clear();
         self.field.clear();

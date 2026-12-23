@@ -164,6 +164,13 @@ impl QueryField {
         std::mem::take(&mut *self.shared.pending.borrow_mut())
     }
 
+    /// Names what the field searches, which is the only thing on screen
+    /// that says which mode the panel is in.
+    pub fn set_placeholder(&self, text: &str) {
+        self.field
+            .setPlaceholderString(Some(&NSString::from_str(text)));
+    }
+
     pub fn clear(&self) {
         self.field.setStringValue(&NSString::from_str(""));
         self.shared.query.borrow_mut().clear();
