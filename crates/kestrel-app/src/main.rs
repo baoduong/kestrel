@@ -1332,6 +1332,23 @@ fn start_expansion(store: Option<&Store>) -> (Option<expansion::Tap>, bool, Vec<
     // macOS was willing to make one. Without this the owner types a keyword,
     // nothing happens, and the launcher has not noticed either (FR-058).
     let listening = permissions::Permission::InputMonitoring.state();
+
+    // A tap that exists can still be switched off, which is how a refused
+    // grant usually looks from inside the process: no error, no events.
+    // Reported separately from the permission because they can disagree,
+    // and the owner needs to know which one is the problem.
+    if let Some(live) = tap.as_ref() {
+        if live.is_enabled() {
+            eprintln!("kestrel: keyword expansion is listening");
+        } else {
+            eprintln!(
+                "kestrel: the keystroke tap was created but macOS switched it off,\n\
+                 so no keyword will expand. This is what a refused Input\n\
+                 Monitoring grant looks like from inside."
+            );
+        }
+    }
+
     if tap.is_none() || listening != permissions::State::Granted {
         eprintln!(
             "kestrel: keyword expansion is off — grant Input Monitoring to \"Kestrel\" in\n\

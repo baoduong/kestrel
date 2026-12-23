@@ -46,7 +46,15 @@ fn main() {
         println!("  Input Monitoring  tap could not be created at all");
         std::process::exit(1);
     };
-    println!("  Event tap       created (this does not prove events will arrive)");
+    println!(
+        "  Event tap       created, enabled={} {}",
+        tap.is_enabled(),
+        if tap.is_enabled() {
+            "(macOS is delivering to it)"
+        } else {
+            "(created but switched OFF — nothing will arrive)"
+        }
+    );
 
     expansion::set_keywords(vec![KEYWORD.to_owned()]);
     expansion::reset();

@@ -279,6 +279,16 @@ impl Tap {
     ///
     /// The system disables a tap whose callback was too slow. Nothing is
     /// reported when it happens, so the only way to notice is to ask.
+    /// Whether macOS is currently delivering events to this tap.
+    ///
+    /// A denied Input Monitoring grant does not make `tap_create` fail: it
+    /// hands back a port and leaves it switched off. Asking this is the
+    /// difference between a tap that exists and one that works.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        CGEvent::tap_is_enabled(&self.port)
+    }
+
     pub fn reenable_if_disabled(&self) {
         if !CGEvent::tap_is_enabled(&self.port) {
             CGEvent::tap_enable(&self.port, true);
