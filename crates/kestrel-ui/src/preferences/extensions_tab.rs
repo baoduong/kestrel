@@ -85,6 +85,9 @@ pub struct Setting {
     pub preference_id: String,
     pub title: String,
     pub kind: kestrel_ext::manifest::Kind,
+    /// What the manifest declares, shown when nothing has been saved yet so
+    /// the owner edits the wording in force rather than a blank field.
+    pub default: Option<String>,
 }
 
 impl Setting {
@@ -128,6 +131,16 @@ pub fn settings(extensions: &[Extension]) -> Vec<Setting> {
                     extension_name: extension.name.clone(),
                     preference_id: preference.id,
                     title: preference.title,
+                    default: match &preference.default {
+                        Some(kestrel_ext::manifest::DefaultValue::Text(text)) => Some(text.clone()),
+                        Some(kestrel_ext::manifest::DefaultValue::Integer(n)) => {
+                            Some(n.to_string())
+                        }
+                        Some(kestrel_ext::manifest::DefaultValue::Boolean(b)) => {
+                            Some(b.to_string())
+                        }
+                        None => None,
+                    },
                     kind: preference.kind,
                 })
                 .collect::<Vec<_>>()
@@ -465,6 +478,48 @@ define_class!(
     }
 
     impl ExtensionsController {
+        /// Loads the chosen setting's current value into the field.
+        ///
+        /// Without this the editor could set a value and never show one, so
+        /// changing a long system prompt meant retyping it from nothing.
+        /// A secret is the exception and stays blank: it is readable from
+        /// the Keychain and putting it on screen to be edited is how it
+        /// ends up read over a shoulder or in a screenshot.
+        #[unsafe(method(settingChosen:))]
+        fn setting_chosen(&self, _sender: &AnyObject) {
+            let state = self.ivars();
+            state.value.setStringValue(&NSString::from_str(""));
+
+            let settings = state.settings.borrow();
+            let Some(setting) = usize::try_from(state.chooser.indexOfSelectedItem())
+                .ok()
+                .and_then(|index| settings.get(index))
+            else {
+                return;
+            };
+
+            if setting.is_secret() {
+                let stored = keychain::read(&setting.extension_id, &setting.preference_id).is_ok();
+                state.status.setStringValue(&NSString::from_str(if stored {
+                    "Stored. Type a new value to replace it."
+                } else {
+                    "Not set."
+                }));
+                return;
+            }
+
+            let current = state
+                .extensions
+                .store
+                .extension_preference_value(&setting.extension_id, &setting.preference_id)
+                .ok()
+                .flatten()
+                .or_else(|| setting.default.clone())
+                .unwrap_or_default();
+            state.value.setStringValue(&NSString::from_str(&current));
+            state.status.setStringValue(&NSString::from_str(""));
+        }
+
         /// Stores one value: a secret in the Keychain, anything else in the
         /// database, chosen from the manifest's declared type rather than
         /// from anything the owner has to get right.
@@ -650,6 +705,23 @@ fn refresh_toggle(extensions: &Extensions, table: &NSTableView, toggle: &NSButto
     toggle.setEnabled(act.is_some());
 }
 
+/// Puts the tab into the state a first look should find: the toggle
+/// labelled for the selected extension, and the field already holding the
+/// value the popup is pointing at.
+fn prime(
+    controller: &ExtensionsController,
+    chooser: &objc2_app_kit::NSPopUpButton,
+    table: &NSTableView,
+    toggle: &NSButton,
+) {
+    refresh_toggle(&controller.ivars().extensions, table, toggle);
+    // SAFETY: the controller declares `settingChosen:` with the single
+    // sender argument this passes, and both outlive the call.
+    unsafe {
+        let _: () = msg_send![controller, settingChosen: chooser];
+    }
+}
+
 /// The row that edits one setting: which one, its new value, and Save.
 ///
 /// The popup lists every installed extension's declared settings rather
@@ -833,11 +905,13 @@ impl ExtensionsSection {
             remove.setAction(Some(sel!(confirmRemove:)));
             save.setTarget(Some(target));
             save.setAction(Some(sel!(saveSetting:)));
+            chooser.setTarget(Some(target));
+            chooser.setAction(Some(sel!(settingChosen:)));
         }
 
         super::chain_key_views(&[&table, &toggle, &ask, &remove, &chooser, &value, &save]);
 
-        refresh_toggle(&controller.ivars().extensions, &table, &toggle);
+        prime(&controller, &chooser, &table, &toggle);
 
         let view = NSView::initWithFrame(
             NSView::alloc(mtm),

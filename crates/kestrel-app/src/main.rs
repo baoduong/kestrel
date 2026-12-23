@@ -671,9 +671,15 @@ impl Surface {
     }
 
     fn summon(&mut self, mtm: MainThreadMarker, catalog: &Catalog, store: Option<&Store>) {
+        // Cleared on the way in as well as on the way out. Relying on the
+        // close to have tidied up means every way of closing has to be
+        // perfect, and one of them was not: clicking away left the panel
+        // showing a finished translation, and Control-Space brought it
+        // back instead of a fresh search.
+        self.reset();
+        // Read before the panel appears, and only here: this is the last
+        // moment the application underneath is still the one in front.
         self.selection = focus::selected_text();
-        self.answer = None;
-        self.field.clear();
         self.panel.show(mtm);
         self.open = true;
         self.refresh(catalog, store);
@@ -681,9 +687,18 @@ impl Surface {
 
     fn dismiss(&mut self) {
         self.panel.hide();
+        self.reset();
+        self.open = false;
+    }
+
+    /// Returns the panel to the state a summon should find it in.
+    ///
+    /// Everything here is something a previous session could leave behind:
+    /// a confirmation half answered, an argument half typed, a file-search
+    /// session, an answer waiting for Cmd-V.
+    fn reset(&mut self) {
         self.field.clear();
         let _ = self.field.take_dirty();
-        self.open = false;
         self.gate = None;
         self.awaiting = None;
         self.awaiting_extension = false;
@@ -691,6 +706,7 @@ impl Surface {
         self.gathering = false;
         self.selection = None;
         self.answer = None;
+        self.shown.clear();
         self.panel.set_answering(false);
         self.panel.set_footer("");
         self.file_query.clear();

@@ -202,6 +202,12 @@ impl Panel {
         };
         content.addSubview(&footer);
 
+        // Borderless means no title bar to grab. Dragging the background
+        // is the only way left to move the panel off whatever it is
+        // covering, which an answer the owner is comparing against the text
+        // underneath makes necessary.
+        window.setMovableByWindowBackground(true);
+
         window.setContentView(Some(&content));
 
         Self {
