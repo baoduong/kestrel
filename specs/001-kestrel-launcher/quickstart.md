@@ -88,9 +88,16 @@ D-03 has been implemented wrong.
 ### 1d. Learned ranking
 
 1. Type an ambiguous two-character query matching several applications.
-2. Arrow down to the second result and press Return.
+2. Arrow down to another result **that matches the query the same way** — two results whose
+   initials both match, say — and press Return.
 3. Summon again, type the same two characters.
 4. **Expect**: the item chosen in step 2 is now ranked first.
+
+The qualifier matters and was missing here until 2026-12-23. Spec P1 scenario 5 promises the
+learned item "ranks above **equally-matching** alternatives", and `rank()` sorts by match tier
+before score, so a selection lifts an item within its tier and not across tiers. Choosing a
+scattered-substring match and expecting it to outrank an initials match tests something the
+spec never promised; it reads as a ranking failure and is not one.
 
 This exercises the per-query override in the `usage` table, not just global frecency — see
 [data-model.md](./data-model.md).

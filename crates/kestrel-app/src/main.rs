@@ -22,7 +22,7 @@ use kestrel_platform::watch::AppWatcher;
 use kestrel_platform::windows::{self, Frame};
 use kestrel_platform::{clipboard, datetime, focus, insertion, permissions};
 use kestrel_store::Store;
-use kestrel_ui::confirm::{Confirmation, Outcome as Answer};
+use kestrel_ui::confirm::{Choice, Confirmation, Outcome as Answer};
 use kestrel_ui::panel::Panel;
 use kestrel_ui::results::{FileEmptyState, empty_state_for_query, empty_state_for_scope};
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
@@ -171,6 +171,10 @@ fn main() {
             if surface.open {
                 surface.dismiss();
             } else {
+                // Cheap next to the 100ms summon budget, and the only
+                // thing that makes a snippet saved a moment ago findable.
+                catalog.reload_from_store(store.as_deref());
+                expansion::set_keywords(keywords(&catalog.snippets));
                 surface.summon(mtm, &catalog, store.as_deref());
             }
         }
@@ -231,6 +235,19 @@ impl Catalog {
 
     fn adopt(&mut self, installed: Vec<App>, store: Option<&Store>) {
         self.installed = installed;
+        self.reload_from_store(store);
+    }
+
+    /// Re-reads everything the store owns and rebuilds the corpus.
+    ///
+    /// Snippets and Quicklinks were read once at startup, so anything added
+    /// afterwards — by the CLI, or by the preferences window — stayed
+    /// invisible to search until the next restart. The owner saw "No
+    /// matches" for something they had just created.
+    ///
+    /// The installed applications are deliberately not re-read here:
+    /// `apps::discover` takes 140-660ms and already has its own watcher.
+    fn reload_from_store(&mut self, store: Option<&Store>) {
         self.snippets = load_snippets(store);
         self.quicklinks = load_quicklinks(store);
         self.extensions = extensions::load(store);
@@ -659,6 +676,9 @@ impl Surface {
             if self.gate.is_some() {
                 if answer_gate(&mut self.gate, command) {
                     self.dismiss();
+                } else {
+                    // The answer moved; the rows have to say so.
+                    self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
                 }
                 continue;
             }
@@ -1287,15 +1307,32 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
     let Some((confirmation, _)) = gate else {
         return Vec::new();
     };
+    // Both choices are drawn, and the chosen one is marked. Before this the
+    // gate rendered a fixed prompt and the word "Cancel", never redrew, and
+    // never showed Confirm at all: moving changed the answer with nothing on
+    // screen to say so, so the gate looked like it ignored the arrow keys.
+    let mark = |choice: Choice| {
+        if confirmation.choice() == choice {
+            "●"
+        } else {
+            "○"
+        }
+    };
     vec![
         Row {
             title: confirmation.prompt().to_owned(),
-            subtitle: Some("Move down to confirm, Escape to cancel".to_owned()),
+            subtitle: Some("Up or down to choose, Return to accept, Escape to cancel".to_owned()),
             highlights: Vec::new(),
             icon_path: None,
         },
         Row {
-            title: "Cancel".to_owned(),
+            title: format!("{} Cancel", mark(Choice::Cancel)),
+            subtitle: None,
+            highlights: Vec::new(),
+            icon_path: None,
+        },
+        Row {
+            title: format!("{} Confirm", mark(Choice::Confirm)),
             subtitle: None,
             highlights: Vec::new(),
             icon_path: None,
@@ -1804,6 +1841,40 @@ mod tests {
             manifest: extensions::read_manifest(&root).expect("reference manifest"),
             root,
         }
+    }
+
+    #[test]
+    fn rebuilding_the_corpus_fits_inside_the_summon_budget() {
+        // reload_from_store now runs on every summon so a snippet saved a
+        // moment ago is findable. Rebuilding the corpus is the expensive
+        // half of it, and SC-001 gives the whole summon 100ms.
+        let installed: Vec<App> = (0..300)
+            .map(|n| App {
+                name: format!("Application {n}"),
+                bundle_id: format!("com.example.app{n}"),
+                path: std::path::PathBuf::from(format!("/Applications/App{n}.app")),
+            })
+            .collect();
+        let snippets: Vec<kestrel_store::Snippet> = Vec::new();
+        let quicklinks: Vec<kestrel_store::Quicklink> = Vec::new();
+
+        let started = std::time::Instant::now();
+        let built = items(
+            &installed,
+            &snippets,
+            &quicklinks,
+            &[],
+            &Exclusions::default(),
+        );
+        let corpus = Corpus::try_from(built).expect("the corpus should build");
+        let elapsed = started.elapsed();
+
+        drop(corpus);
+        assert!(
+            elapsed < std::time::Duration::from_millis(20),
+            "rebuilding took {elapsed:?}, which eats the summon budget"
+        );
+        println!("corpus rebuild for 300 applications: {elapsed:?}");
     }
 
     #[test]

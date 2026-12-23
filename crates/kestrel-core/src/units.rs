@@ -37,10 +37,10 @@ fn unit(name: &str) -> Option<(Family, f64, f64)> {
         "KiB" => (Data, 1024.0, 0.0),
         "MiB" => (Data, 1_048_576.0, 0.0),
         "GiB" => (Data, 1_073_741_824.0, 0.0),
-        "ms" | "millisecond" | "milliseconds" => (Duration, 0.001, 0.0),
-        "s" | "sec" | "second" | "seconds" => (Duration, 1.0, 0.0),
-        "min" | "minute" | "minutes" => (Duration, 60.0, 0.0),
-        "h" | "hr" | "hour" | "hours" => (Duration, 3600.0, 0.0),
+        "ms" | "msec" | "msecs" | "millisecond" | "milliseconds" => (Duration, 0.001, 0.0),
+        "s" | "sec" | "secs" | "second" | "seconds" => (Duration, 1.0, 0.0),
+        "min" | "mins" | "minute" | "minutes" => (Duration, 60.0, 0.0),
+        "h" | "hr" | "hrs" | "hour" | "hours" => (Duration, 3600.0, 0.0),
         "d" | "day" | "days" => (Duration, 86_400.0, 0.0),
         _ => return None,
     })
@@ -63,4 +63,29 @@ pub(crate) fn convert(value: f64, suffix: &str) -> Option<(f64, &str)> {
         (value - origin).mul_add(scale / target_scale, target_origin)
     };
     Some((value, target))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::convert;
+
+    #[test]
+    fn the_abbreviations_people_actually_type_are_plural_too() {
+        // "15mins" returned nothing while "300s" worked: the table carried
+        // min, minute and minutes but not mins, with the same gap at secs,
+        // hrs and msecs. Every one of those is how a person writes it.
+        for (value, suffix, expected) in [
+            (15.0, "mins to s", 900.0),
+            (2.0, "hrs to min", 120.0),
+            (90.0, "secs to min", 1.5),
+            (500.0, "msecs to s", 0.5),
+        ] {
+            let (converted, _) =
+                convert(value, suffix).unwrap_or_else(|| panic!("{value} {suffix} should convert"));
+            assert!(
+                (converted - expected).abs() < 1e-9,
+                "{value} {suffix} gave {converted}, expected {expected}"
+            );
+        }
+    }
 }
