@@ -48,6 +48,8 @@ pub struct Row {
 pub struct ResultList {
     /// Which rows are headings, so navigation can step over them.
     headers: Vec<bool>,
+    /// One behind each row, filled only for the selected one.
+    highlights: Vec<Retained<objc2_app_kit::NSBox>>,
     container: Retained<NSView>,
     icons: Vec<Retained<NSImageView>>,
     titles: Vec<Retained<NSTextField>>,
@@ -62,6 +64,7 @@ impl ResultList {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
         let container = NSView::initWithFrame(NSView::alloc(mtm), frame);
 
+        let mut highlights = Vec::with_capacity(VISIBLE_ROWS);
         let mut icons = Vec::with_capacity(VISIBLE_ROWS);
         let mut titles = Vec::with_capacity(VISIBLE_ROWS);
         let mut subtitles = Vec::with_capacity(VISIBLE_ROWS);
@@ -71,6 +74,20 @@ impl ResultList {
             // the bottom left, so row 0 sits highest.
             let offset = f64::from(u32::try_from(index + 1).unwrap_or(0)) * ROW_HEIGHT;
             let y = height - offset;
+
+            let highlight = objc2_app_kit::NSBox::initWithFrame(
+                objc2_app_kit::NSBox::alloc(mtm),
+                NSRect::new(
+                    NSPoint::new(PADDING - 6.0, y + 2.0),
+                    NSSize::new(width - (PADDING - 6.0) * 2.0, ROW_HEIGHT - 4.0),
+                ),
+            );
+            highlight.setBoxType(objc2_app_kit::NSBoxType::Custom);
+            highlight.setBorderWidth(0.0);
+            highlight.setCornerRadius(6.0);
+            highlight.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
+            highlight.setFillColor(&NSColor::clearColor());
+            container.addSubview(&highlight);
 
             let icon_frame = NSRect::new(
                 NSPoint::new(PADDING, y + 7.0),
@@ -103,6 +120,7 @@ impl ResultList {
             container.addSubview(&icon);
             container.addSubview(&title);
             container.addSubview(&subtitle);
+            highlights.push(highlight);
             icons.push(icon);
             titles.push(title);
             subtitles.push(subtitle);
@@ -110,6 +128,7 @@ impl ResultList {
 
         Self {
             headers: vec![false; VISIBLE_ROWS],
+            highlights,
             container,
             icons,
             titles,
@@ -294,18 +313,27 @@ impl ResultList {
         }
     }
 
-    /// Selection is shown by text colour rather than a highlight bar. A bar
-    /// needs a view behind the labels and an extra redraw; colour is one
-    /// property per row and reads just as clearly at this size.
+    /// Selection is a filled bar behind the row.
+    ///
+    /// It was text colour until the owner reported being unable to tell
+    /// which row was active, and could not have worked: a title is set with
+    /// `setAttributedStringValue`, and an attributed string carries its own
+    /// colours, so `setTextColor` on the field was never going to reach it.
+    /// The bar does not depend on how the text was set.
     fn paint_selection(&self) {
         for index in 0..VISIBLE_ROWS {
             let active = index == self.selected && index < self.shown && !self.headers[index];
-            let colour = if active {
-                NSColor::labelColor()
+            let fill = if active {
+                // The unemphasised selection, not the accent one. The
+                // accent is a strong blue that needs white text, and a
+                // title here is an attributed string whose colours cannot
+                // be overridden from the field — so the fill has to be
+                // something the existing text stays readable on.
+                NSColor::unemphasizedSelectedContentBackgroundColor()
             } else {
-                NSColor::secondaryLabelColor()
+                NSColor::clearColor()
             };
-            self.titles[index].setTextColor(Some(&colour));
+            self.highlights[index].setFillColor(&fill);
         }
     }
 }
