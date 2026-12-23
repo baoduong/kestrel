@@ -212,6 +212,15 @@ fn build_window(mtm: MainThreadMarker) -> Retained<Window> {
         ]
     };
     window.setTitle(&NSString::from_str("Kestrel Preferences"));
+    // NSWindow releases itself when closed by default, which is right for a
+    // document window the application forgets about and wrong for one it
+    // keeps a handle to. The launcher builds this once and reopens it, so
+    // without this the second `pref` found a window that had already let go
+    // of itself and nothing appeared.
+    // SAFETY: the launcher owns this window through a `Retained` for as
+    // long as it runs, so telling AppKit not to release it on close removes
+    // a release rather than leaking one.
+    unsafe { window.setReleasedWhenClosed(false) };
     window.center();
     window
 }

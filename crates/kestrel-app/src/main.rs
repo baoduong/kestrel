@@ -1025,13 +1025,12 @@ impl Surface {
     /// selectable, so leaving the previous query's hits in place meant
     /// Return on "Running Hello…" activated whatever had been first before.
     fn show_message(&mut self, message: &str) {
+        // `set_message` rather than a one-row list: a row is indented into
+        // the icon gutter and drawn as an attributed string, which carries
+        // its own paragraph style and so ignored the field's truncation —
+        // a long message was cut mid-character with no ellipsis to say so.
         self.shown.clear();
-        self.list.set_rows(&[Row {
-            title: message.to_owned(),
-            subtitle: None,
-            highlights: Vec::new(),
-            icon_path: None,
-        }]);
+        self.list.set_message(message);
     }
 
     /// Switches the panel into argument entry for a Quicklink.

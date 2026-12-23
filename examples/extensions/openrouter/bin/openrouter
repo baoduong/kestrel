@@ -89,6 +89,20 @@ def ask(model, api_key, system, text):
     return choices[0]["message"]["content"].strip()
 
 
+def http_reason(error):
+    """The sentence inside an OpenRouter error, not the JSON around it.
+
+    A panel row is one line. Showing the raw payload spends that line on
+    punctuation and clips the part that says what went wrong.
+    """
+    raw = error.read().decode("utf-8", "replace")
+    try:
+        message = json.loads(raw)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return raw.strip()[:160] or error.reason
+    return message
+
+
 def run_command(request_id, command, query, prefs):
     """Turns one command into one effect, saying plainly why if it cannot."""
     api_key = prefs.get("api_key")
@@ -109,8 +123,7 @@ def run_command(request_id, command, query, prefs):
     try:
         answer = ask(model, api_key, system, query)
     except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:200]
-        effect(request_id, "show-message", message=f"OpenRouter {error.code}: {detail}")
+        effect(request_id, "show-message", message=f"OpenRouter {error.code}: {http_reason(error)}")
         return
     except urllib.error.URLError as error:
         effect(request_id, "show-message", message=f"Could not reach OpenRouter: {error.reason}")
