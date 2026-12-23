@@ -321,6 +321,16 @@ const SEARCH_FILES_ID: &str = "search-files";
 /// How many file matches a single query shows.
 const FILE_RESULT_LIMIT: std::num::NonZeroUsize = std::num::NonZeroUsize::new(20).unwrap();
 
+/// What the panel is collecting an argument for.
+///
+/// Quicklinks had this flow and extension commands did not, so an extension
+/// could be run and never told what to work on — the launcher sent an empty
+/// query every time. Both now take the same path.
+enum Awaiting {
+    Quicklink(String),
+    Extension { ext: String, cmd: String },
+}
+
 /// What activating a row asked for.
 enum Activation {
     /// Finished; close the panel.
@@ -605,7 +615,7 @@ struct Surface {
     matcher: Matcher,
     open: bool,
     gate: Option<(Confirmation, system::Command)>,
-    awaiting: Option<String>,
+    awaiting: Option<Awaiting>,
     /// An extension command is in flight, so an arriving result belongs on
     /// screen rather than being dropped into a closed panel.
     awaiting_extension: bool,
@@ -692,8 +702,9 @@ impl Surface {
             if self.awaiting.is_some() {
                 match command {
                     Command::Activate => {
-                        self.run_awaiting(catalog);
-                        self.dismiss();
+                        if self.run_awaiting(catalog, runner, store.map(AsRef::as_ref)) {
+                            self.dismiss();
+                        }
                     }
                     Command::Dismiss => self.dismiss(),
                     Command::MoveUp | Command::MoveDown => {}
@@ -730,8 +741,10 @@ impl Surface {
                         self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
                     }
                     Activation::NeedsArgument(id) => self.await_argument(&id, catalog),
+                    // The text comes before the run: an extension that
+                    // translates has nothing to translate otherwise.
                     Activation::RunExtension { ext, cmd } => {
-                        self.start_extension(catalog, runner, store.map(AsRef::as_ref), &ext, &cmd);
+                        self.await_extension_argument(catalog, &ext, &cmd);
                     }
                     Activation::OpenPreferences => {
                         self.open_preferences(store);
@@ -888,6 +901,7 @@ impl Surface {
         store: Option<&Store>,
         ext: &str,
         cmd: &str,
+        query: &str,
     ) {
         let Some(runner) = runner else {
             self.show_message("Extensions are not running in this session.");
@@ -905,7 +919,7 @@ impl Surface {
         // secret is read once rather than travelling as a key the worker
         // would have to look up.
         let preferences = extensions::resolve_preferences(installed, store);
-        runner.run(installed, cmd, preferences);
+        runner.run(installed, cmd, query, preferences);
         self.awaiting_extension = true;
         self.show_message(&format!("Running {}…", installed.manifest.name));
     }
@@ -1025,7 +1039,7 @@ impl Surface {
         let Some(link) = catalog.quicklinks.iter().find(|l| l.id == id) else {
             return;
         };
-        self.awaiting = Some(id.to_owned());
+        self.awaiting = Some(Awaiting::Quicklink(id.to_owned()));
         self.field.clear();
         let _ = self.field.take_dirty();
         self.list.set_rows(&[Row {
@@ -1037,14 +1051,60 @@ impl Surface {
     }
 
     /// Substitutes the typed text into the waiting Quicklink and opens it.
-    fn run_awaiting(&mut self, catalog: &Catalog) {
-        let Some(id) = self.awaiting.take() else {
-            return;
+    fn run_awaiting(
+        &mut self,
+        catalog: &Catalog,
+        runner: Option<&extensions::Runner>,
+        store: Option<&Store>,
+    ) -> bool {
+        let Some(awaiting) = self.awaiting.take() else {
+            return true;
         };
-        let Some(link) = catalog.quicklinks.iter().find(|l| l.id == id) else {
-            return;
-        };
-        open_quicklink(link, &self.field.query());
+        let typed = self.field.query();
+        match awaiting {
+            Awaiting::Quicklink(id) => {
+                if let Some(link) = catalog.quicklinks.iter().find(|l| l.id == id) {
+                    open_quicklink(link, &typed);
+                }
+                true
+            }
+            Awaiting::Extension { ext, cmd } => {
+                self.start_extension(catalog, runner, store, &ext, &cmd, &typed);
+                // The panel stays open: the extension is running and its
+                // answer has nowhere else to appear.
+                false
+            }
+        }
+    }
+
+    /// Switches the panel into argument entry for an extension command.
+    fn await_extension_argument(&mut self, catalog: &Catalog, ext: &str, cmd: &str) {
+        let title = catalog
+            .extensions
+            .iter()
+            .find(|installed| installed.manifest.id == ext)
+            .and_then(|installed| {
+                installed
+                    .manifest
+                    .commands
+                    .iter()
+                    .find(|declared| declared.id == cmd)
+            })
+            .map_or_else(|| cmd.to_owned(), |declared| declared.title.clone());
+
+        self.awaiting = Some(Awaiting::Extension {
+            ext: ext.to_owned(),
+            cmd: cmd.to_owned(),
+        });
+        self.shown.clear();
+        self.field.clear();
+        let _ = self.field.take_dirty();
+        self.list.set_rows(&[Row {
+            title,
+            subtitle: Some("Type the text, then Return".to_owned()),
+            highlights: Vec::new(),
+            icon_path: None,
+        }]);
     }
 
     /// Rebuilds the rows for the current query.

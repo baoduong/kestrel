@@ -177,6 +177,12 @@ pub fn resolve_preferences(
 struct Job {
     extension: Installed,
     command: String,
+    /// What the owner typed for this command to work on.
+    ///
+    /// The protocol has carried `params.query` from the start and the
+    /// launcher sent `""` every time, so an extension could be given a
+    /// command and never the text it was meant to act on.
+    query: String,
     preferences: BTreeMap<String, serde_json::Value>,
     timeout: Duration,
 }
@@ -229,11 +235,13 @@ impl Runner {
         &self,
         extension: &Installed,
         command: &str,
+        query: &str,
         preferences: BTreeMap<String, serde_json::Value>,
     ) {
         let _ = self.jobs.send(Job {
             extension: extension.clone(),
             command: command.to_owned(),
+            query: query.to_owned(),
             preferences,
             timeout: extension.timeout(command),
         });
@@ -279,7 +287,7 @@ async fn run(supervisor: &Supervisor, job: Job) -> Finished {
     };
 
     let no_arguments = BTreeMap::new();
-    let Ok(request) = session.command(&job.command, "", &no_arguments) else {
+    let Ok(request) = session.command(&job.command, &job.query, &no_arguments) else {
         return Finished::Failed(format!("{} does not offer {}", manifest.name, job.command));
     };
 
@@ -347,7 +355,7 @@ mod tests {
             root: example("hello-bash"),
         };
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "hello", BTreeMap::new());
+        runner.run(&installed, "hello", "", BTreeMap::new());
 
         // Waits for the worker rather than for a fixed time: a sleep here
         // would pass or fail on how busy the machine is.
@@ -372,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_can_hand_back_an_effect_rather_than_a_list() {
+    fn an_effect_comes_back_carrying_the_text_the_owner_typed() {
         // An extension that translates or rewrites text has no list to show
         // — it has an answer. The protocol carried `Response::Effect` from
         // the start and the launcher replied "the extension returned
@@ -412,7 +420,8 @@ mod tests {
              \x20       print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':{}}), flush=True)\n\
              \x20       break\n\
              \x20   else:\n\
-             \x20       out = {'effect': {'kind': 'copy-text', 'text': 'Xin chào'}}\n\
+             \x20       q = msg.get('params', {}).get('query', '<no query>')\n\
+             \x20       out = {'effect': {'kind': 'copy-text', 'text': q}}\n\
              \x20   print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':out}), flush=True)\n",
         )
         .expect("the script");
@@ -424,7 +433,7 @@ mod tests {
             root: root.to_path_buf(),
         };
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "echo", BTreeMap::new());
+        runner.run(&installed, "echo", "Xin chào", BTreeMap::new());
 
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let finished = loop {
@@ -439,8 +448,12 @@ mod tests {
         };
 
         match finished {
+            // Two claims in one answer: the effect came back, and the text
+            // the owner typed reached the extension. The launcher sent an
+            // empty query to every command until this was wired, so a
+            // command that works on text was given none.
             Finished::Effect(Effect::CopyText { text }) => assert_eq!(text, "Xin chào"),
-            other => panic!("expected a copy-text effect, got {other:?}"),
+            other => panic!("expected the query echoed as copy-text, got {other:?}"),
         }
     }
 
@@ -514,7 +527,7 @@ mod tests {
         );
 
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "show", preferences);
+        runner.run(&installed, "show", "", preferences);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let finished = loop {
