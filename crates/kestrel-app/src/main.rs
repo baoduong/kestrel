@@ -155,7 +155,7 @@ fn main() {
         // still waiting: a result arriving after the owner moved on has
         // nowhere to go and nothing to say.
         if let Some((command, finished)) = runner.as_ref().and_then(extensions::Runner::take) {
-            surface.show_extension_result(&command, &finished);
+            surface.show_extension_result(&command, finished);
         }
 
         // Applied only while hidden: the owner cannot see the corpus change
@@ -616,9 +616,16 @@ struct Surface {
     open: bool,
     gate: Option<(Confirmation, system::Command)>,
     awaiting: Option<Awaiting>,
-    /// An extension command is in flight, so an arriving result belongs on
-    /// screen rather than being dropped into a closed panel.
-    awaiting_extension: bool,
+    /// The command still running, if one is.
+    ///
+    /// Survives a dismissal: the worker does not stop because the panel
+    /// closed, and the owner who looked away during a slow translation
+    /// expects to find it waiting, not gone.
+    awaiting_extension: Option<String>,
+    /// A result that arrived while the panel was closed, held for the next
+    /// summon rather than dropped. Dropping it loses work already paid for
+    /// — the request was made, the tokens were spent.
+    held: Option<(String, extensions::Finished)>,
     /// Built the first time it is asked for: it needs the store, and most
     /// sessions never open it.
     preferences: Option<kestrel_ui::preferences::PreferencesWindow>,
@@ -660,7 +667,8 @@ impl Surface {
             open: false,
             gate: None,
             awaiting: None,
-            awaiting_extension: false,
+            awaiting_extension: None,
+            held: None,
             preferences: None,
             files: None,
             gathering: false,
@@ -683,6 +691,15 @@ impl Surface {
         self.panel.show(mtm);
         self.open = true;
         self.refresh(catalog, store);
+
+        // Work that outlived the last dismissal takes the panel back.
+        match (self.held.take(), self.awaiting_extension.clone()) {
+            (Some((command, finished)), _) => {
+                self.render_extension_result(&command, &finished);
+            }
+            (None, Some(running)) => self.show_message(&format!("Running {running}…")),
+            (None, None) => {}
+        }
     }
 
     fn dismiss(&mut self) {
@@ -701,7 +718,6 @@ impl Surface {
         let _ = self.field.take_dirty();
         self.gate = None;
         self.awaiting = None;
-        self.awaiting_extension = false;
         self.files = None;
         self.gathering = false;
         self.selection = None;
@@ -987,17 +1003,26 @@ impl Surface {
         // would have to look up.
         let preferences = extensions::resolve_preferences(installed, store);
         runner.run(installed, cmd, query, preferences);
-        self.awaiting_extension = true;
+        self.awaiting_extension = Some(installed.manifest.name.clone());
         self.show_message(&format!("Running {}…", installed.manifest.name));
     }
 
     /// Puts a finished extension command on screen.
-    fn show_extension_result(&mut self, command: &str, finished: &extensions::Finished) {
-        if !self.open || !self.awaiting_extension {
+    fn show_extension_result(&mut self, command: &str, finished: extensions::Finished) {
+        if self.awaiting_extension.take().is_none() {
             return;
         }
-        self.awaiting_extension = false;
+        // Holding rather than dropping: the panel being closed says nothing
+        // about whether the owner still wants the answer they asked for.
+        if !self.open {
+            self.held = Some((command.to_owned(), finished));
+            return;
+        }
+        self.render_extension_result(command, &finished);
+    }
 
+    /// Puts a finished command's result on screen.
+    fn render_extension_result(&mut self, command: &str, finished: &extensions::Finished) {
         match finished {
             extensions::Finished::Items(titles) if titles.is_empty() => {
                 self.show_message(&format!("{command} returned nothing"));
