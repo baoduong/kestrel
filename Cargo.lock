@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "global-hotkey",
  "kestrel-core",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-bench"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "kestrel-core",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-conformance"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kestrel-ext",
  "libc",
@@ -621,14 +621,14 @@ dependencies = [
 
 [[package]]
 name = "kestrel-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nucleo-matcher",
 ]
 
 [[package]]
 name = "kestrel-ext"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -646,11 +646,11 @@ dependencies = [
 
 [[package]]
 name = "kestrel-integration"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "kestrel-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "global-hotkey",
  "libc",
@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "caseless",
  "kestrel-core",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "global-hotkey",
  "kestrel-core",
