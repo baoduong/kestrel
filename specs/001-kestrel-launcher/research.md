@@ -423,8 +423,19 @@ any adjustment as a failure rather than applying the one-point tolerance the cri
 `display_of(...).unwrap_or(0)` gave windows on no display the primary's target and then reported
 the resulting thousand-point move as a placement error. 16/40 became 21/35.
 
-**S-04 scoreboard**: secure field, terminal and standard field measured; the Telex session still
-owed. Both of those need a second application the probe cannot focus for itself.
+**Fifth and final measurement, 2026-12-23 — Telex, and an application with its own text input.**
+
+The owner ran expansion with the Vietnamese Telex input method active and reported it behaving as
+quickstart 3d requires, and typed `cc` in opencode — an application with its own text input — where
+it correctly did not expand. D-06 predicted uneven results inside the guaranteed set and an
+input-method session breaking the rolling buffer; neither showed up here.
+
+This was always the point that needed a person. macOS does not vend a process its own
+accessibility tree, so no probe can focus a second application and type into it; every attempt to
+close this from inside one measured the probe.
+
+**S-04 scoreboard: closed.** Secure field, terminal, standard field, Telex session and an
+application with its own text input are all measured. Both of those need a second application the probe cannot focus for itself.
 
 **To finish this spike**: run `cargo run --release -p kestrel-bench --bin probe_expansion`, then
 within the 20-second window focus each of the three remaining fields in turn and type, including

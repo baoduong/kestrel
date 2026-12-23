@@ -229,7 +229,7 @@ stories are built is a rewrite, not a refactor.
 - [X] T078 [US3] Handle `kCGEventTapDisabledByTimeout` by re-enabling the tap in `crates/kestrel-platform/src/insertion.rs`; the system disables slow taps
 - [X] T079 [US3] Implement the global expansion disable and per-application exclusion list in `crates/kestrel-store/src/preferences.rs` (FR-032), **shipping the list pre-populated** with applications that implement their own text input, so a user who never opens preferences is never exposed to mis-typed text by default
 - [X] T080 [US3] Implement detection of whether the focused field uses the system's standard text input in `crates/kestrel-platform/src/insertion.rs`, and skip expansion when it does not (FR-029); this is what makes the narrowed guarantee enforceable rather than advisory
-- [ ] T080a [US3] **SPIKE S-04 (reduced)**: run expansion against a system-standard text field, a terminal, a password field and a **Vietnamese Telex input session**; record results in `specs/001-kestrel-launcher/research.md` under R-04. Applications outside the FR-029 guarantee are no longer in scope for this spike
+- [X] T080a [US3] **SPIKE S-04 (reduced)**: run expansion against a system-standard text field, a terminal, a password field and a **Vietnamese Telex input session**; record results in `specs/001-kestrel-launcher/research.md` under R-04. Applications outside the FR-029 guarantee are no longer in scope for this spike
   - **Half measured 2026-12-22, half still owed.** Accessibility and Input Monitoring are both
     granted on this machine, so nothing is blocked on permissions.
     - *Secure field*: settled. A real `NSSecureTextField` raises secure input and a plain field
@@ -238,11 +238,14 @@ stories are built is a rewrite, not a refactor.
       a shell reports `Role("AXScrollArea")` → `NonStandard` → declined, which is FR-029 working.
     - *Standard field*: settled 2026-12-23 by the owner typing `@@` in a real application, after
       moving the tap off HIDEventTap where no keystroke could decode.
-    - *Telex session*: still owed. Both need a second application the probe
-      cannot focus for itself; macOS does not vend a process its own accessibility tree, so this
-      cannot be closed from inside one. Run `probe_expansion`, focus the field under test within
-      the 20-second window and type, including `kestrelprobe` to watch a keyword complete. Use
-      `probe_field_kind` to ask about whatever is in front at any moment.
+    - *Telex session*: settled 2026-12-23 by the owner, who ran expansion with the Vietnamese
+      Telex input method active and reported it behaving as the table requires. This was the
+      point that needed a person: macOS does not vend a process its own accessibility tree, so
+      no probe can focus a second application and type into it.
+    - *An application with its own text input*: settled in the same run. The owner typed `cc` in
+      opencode and it did **not** expand, which is FR-029 declining rather than attempting —
+      the outcome the table asks for, not a failure.
+  - **S-04 is closed.** All five rows of quickstart 3d are measured.
 - [X] T081 [US4] Implement `AXUIElement` access in `crates/kestrel-platform/src/windows.rs` — frontmost PID from `NSWorkspace.frontmostApplication`, then `AXUIElementCreateApplication` and `kAXFocusedWindowAttribute` per research.md D-04
 - [X] T082 [US4] Implement the single AX↔Cocoa coordinate conversion function in `crates/kestrel-platform/src/windows.rs`; AX is top-left-origin global and Cocoa is bottom-left, and scattering this conversion guarantees sign bugs
 - [X] T083 [US4] Implement position and size read/write via `AXValueCreate` in `crates/kestrel-platform/src/windows.rs`
@@ -402,9 +405,16 @@ stories are built is a rewrite, not a refactor.
   - **Still owed**: the walk itself, with the trackpad disabled. Code reading has now been
     wrong twice here; a person pressing Tab is what settles it.
 - [ ] T144 Verify zero-permission usefulness on a clean account per quickstart.md Scenario 7d — summon, search, launch and calculate must all work, and every other feature must be clearly marked unavailable with a route to enable it (Principle V)
-  - Needs a freshly created macOS account, so it cannot be done from this one. What it will
-    check is already true by construction: summon, search, launch and calculate use no TCC
-    permission, and `probe_expansion` reports each permission's state and what it gates.
+  - **Declined by the owner 2026-12-23**: "this machine is just me, skip it". Recorded rather
+    than quietly dropped, because the cost is real and belongs in the open.
+  - **What stays unmeasured.** Principle V's claim — that Kestrel is useful on a machine where
+    nothing has been granted — is now argued from construction rather than observed: summon,
+    search, launch and calculate touch no TCC permission, and `probe_expansion` reports each
+    permission's state and what it gates. The same account also forecloses quickstart 1a (no
+    permission prompt on first summon, which is what proves D-03's Carbon hotkey) and 4a (the
+    refusal text shown before Accessibility is granted). All three needed an account that had
+    granted nothing, and this one has granted everything.
+  - Reopen by creating a macOS account and running 1a, 4a and 7d in one session, in that order.
 - [X] T145 Run `./scripts/check.sh` clean in a single run with no suppressed warnings and no `#[ignore]` added to go green (Principle II quality gates)
 - [ ] T146 Run the full [quickstart.md](./quickstart.md) scenario suite and record results
   - **Ran 2026-12-23, everything that does not need a person at the keyboard:**
@@ -422,8 +432,21 @@ stories are built is a rewrite, not a refactor.
     - 7e build hygiene — PASS. `check.sh` exits 0, 254 tests, no `#[allow]`, no `#[ignore]`.
     - Previously measured and still standing: 1g panel latency p95 0.73ms, 1h idle 0.545% of one
       core over 600s, SC-006 peak 18.6 MB.
-  - **Left for the owner**, because each needs a person at a keyboard on a real machine:
-    1a-1f, 2, 3a-3d, 4a, 4c, 4d, 5, 6c, 6e, 7c (T143), 7d (T144).
+  - **Owner's manual run, 2026-12-23.** Passed as specified: 1b launch, 1c escape restores
+    focus, 1e empty state, 3c keyword collision, 4c restore returns to the frame before the
+    *first* layout. 3d passed in full and closed S-04 (see T080a).
+  - **Three defects this run found, all fixed the same day:** a snippet or Quicklink created
+    while Kestrel ran never reached search (3a); `15 mins` converted nothing while `300 s`
+    worked (2); the confirmation gate never drew Confirm and never redrew, so it looked like it
+    ignored the arrow keys (Scenario 5 step 2). Awaiting the owner's retest on the fixed build:
+    **2, 3a, 3b, 4d, 5**.
+  - **1d was not a defect.** The run chose a scattered-substring match and expected it to
+    outrank an initials match. Spec P1 scenario 5 promises the learned item outranks
+    *equally-matching* alternatives and `rank()` sorts by tier before score, so this was the
+    quickstart asking for something never promised. Wording corrected; awaiting a retest with
+    two results in the same tier.
+  - **Still owed by the owner**: 1d retest, 1f, 6c, 6e, and the retests listed above.
+  - **Cannot be run on this machine**: 1a and 4a, for the reason recorded under T144.
   - Scenario 3e (crash durability) is already covered by automated tests —
     `committed_snippets_survive_kill_during_next_write` and
     `corrupted_file_is_preserved_and_replaced_*`. Do NOT run 3e's shell commands by hand: they

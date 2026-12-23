@@ -33,6 +33,16 @@ went wrong are the point of the exercise.
 | Date | What |
 | --- | --- |
 | 2026-12-22 | Installed, signed, permissions granted, Control-Space summons on first launch. |
+| 2026-12-23 | Keyword expansion works in real applications, Telex included, and correctly declines in an application with its own text input. Closes S-04. |
+| 2026-12-23 | File search finds files, Downloads included, once the folder permission is granted and the app relaunched. |
+| 2026-12-23 | Launch, escape-restores-focus, empty state, keyword-collision refusal and restore-to-the-first-frame all behaved as specified. |
+
+**Day 2 note.** No fallback to the previous tool was reported, and the defects found
+that day came from working through quickstart deliberately rather than from daily
+use. Two of them would have caused a fallback had they been met in daily use: a
+snippet created while Kestrel ran never reached search, and `15 mins` converted
+nothing. Both are fixed. Recorded here because a trial that only counts the moments
+someone reached for the old tool will miss the ones where they would have.
 
 ## Verdict
 
