@@ -93,6 +93,7 @@ define_class!(
                 // Always available: pinning is about the row under the
                 // selection, which there always is one of.
                 Some("\r") => Command::ToggleFavorite,
+                Some("k") => Command::OpenActions,
                 // Only on top of an answer. Everywhere else these belong to
                 // the field editor, which copies and pastes the query.
                 Some("c") if state.answering.get() => Command::CopyAnswer,

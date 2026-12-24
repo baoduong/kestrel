@@ -40,7 +40,10 @@ const TICK: Duration = Duration::from_millis(40);
 
 const PANEL_WIDTH: f64 = 680.0;
 
+mod actions;
 mod alias_cli;
+use actions::{Choice as MenuChoice, ExtensionItem};
+use kestrel_ui::actions::{ActionMenu, Outcome as MenuOutcome};
 mod bus;
 mod extension_cli;
 mod extensions;
@@ -308,12 +311,7 @@ enum Hit {
     /// A section heading. Nothing happens on it; the arrow keys step over
     /// it and Return never lands here.
     Header,
-    ExtensionItem {
-        ext: String,
-        cmd: String,
-        item: String,
-        action: Option<String>,
-    },
+    ExtensionItem(ExtensionItem),
 }
 
 /// The id the preferences entry carries in the corpus.
@@ -346,6 +344,7 @@ enum Awaiting {
 
 /// What activating a row asked for.
 enum Activation {
+    CopyAnswer,
     /// Finished; close the panel.
     Done,
     /// Destructive, so it waits behind a confirmation gate (FR-040).
@@ -362,8 +361,7 @@ enum Activation {
     RunExtensionAction {
         ext: String,
         cmd: String,
-        item: String,
-        action: String,
+        invocation: extensions::Invocation,
     },
     StayOpen,
     /// The preferences window, which is the only way to reach any setting.
@@ -647,6 +645,8 @@ struct Surface {
     matcher: Matcher,
     open: bool,
     gate: Option<(Confirmation, system::Command)>,
+    menu: Option<(ActionMenu<MenuChoice>, usize)>,
+    result_rows: Vec<Row>,
     awaiting: Option<Awaiting>,
     /// The command still running, if one is.
     ///
@@ -699,6 +699,8 @@ impl Surface {
             matcher: Matcher::default(),
             open: false,
             gate: None,
+            menu: None,
+            result_rows: Vec::new(),
             awaiting: None,
             awaiting_extension: None,
             held: None,
@@ -756,6 +758,8 @@ impl Surface {
         self.field.clear();
         let _ = self.field.take_dirty();
         self.gate = None;
+        self.menu = None;
+        self.result_rows.clear();
         self.awaiting = None;
         self.files = None;
         self.gathering = false;
@@ -788,6 +792,29 @@ impl Surface {
                 continue;
             }
 
+            let command = if let Some((menu, source)) = self.menu.as_mut() {
+                let source = *source;
+                let outcome = menu.handle(command);
+                if matches!(outcome, MenuOutcome::Pending) {
+                    self.paint_menu();
+                    continue;
+                }
+                self.menu = None;
+                self.list.set_rows(&self.result_rows);
+                self.list.select(source);
+                self.update_footer(store.map(AsRef::as_ref));
+                match outcome {
+                    MenuOutcome::Choose(MenuChoice::Shortcut(key)) => key,
+                    MenuOutcome::Choose(MenuChoice::Declared(action)) => {
+                        self.activate_selected(catalog, store, runner, action);
+                        continue;
+                    }
+                    MenuOutcome::Pending | MenuOutcome::Cancelled => continue,
+                }
+            } else {
+                command
+            };
+
             // A Quicklink waiting for its argument takes the typed text on
             // Return; everything else still moves or closes the panel.
             if self.awaiting.is_some() {
@@ -804,33 +831,14 @@ impl Surface {
                     | Command::MoveDown
                     | Command::CopyAnswer
                     | Command::ReplaceSelection
-                    | Command::ToggleFavorite => {}
-                }
-                continue;
-            }
-
-            // File search has its own query meaning, so text goes to the
-            // index rather than the corpus until Escape leaves the mode.
-            if self.files.is_some() {
-                match command {
-                    Command::MoveDown => self.list.move_down(),
-                    Command::MoveUp => self.list.move_up(),
-                    // Clearing first here too: a mistyped filename is the
-                    // common case, and leaving file search to retype one is
-                    // two keys and a mode change for nothing.
-                    Command::Dismiss => self.escape(catalog, store.map(AsRef::as_ref)),
-                    // Opening a file finishes the mode, and nothing a file
-                    // row returns asks to stay.
-                    Command::Activate => {
-                        let _ = self.activate(catalog, store);
-                        self.dismiss();
-                    }
-                    Command::CopyAnswer | Command::ReplaceSelection | Command::ToggleFavorite => {}
+                    | Command::ToggleFavorite
+                    | Command::OpenActions => {}
                 }
                 continue;
             }
 
             match command {
+                Command::OpenActions => self.open_actions(store.map(AsRef::as_ref)),
                 Command::MoveDown => {
                     self.list.move_down();
                     self.update_footer(store.map(AsRef::as_ref));
@@ -840,19 +848,18 @@ impl Surface {
                     self.update_footer(store.map(AsRef::as_ref));
                 }
                 Command::Dismiss => self.escape(catalog, store.map(AsRef::as_ref)),
-                Command::CopyAnswer => {
-                    if let Some(answer) = self.answer.clone() {
-                        clipboard::write_text(&answer);
-                        self.dismiss();
-                    }
-                }
+                Command::CopyAnswer => self.copy_answer(),
                 Command::ReplaceSelection => {
-                    if let Some(answer) = self.answer.clone() {
+                    if let Some(answer) = self.selected_answer().map(str::to_owned) {
                         self.replace_selection(&answer);
                     }
                 }
-                Command::ToggleFavorite => self.toggle_favorite(catalog, store),
-                Command::Activate => self.activate_selected(catalog, store, runner),
+                Command::ToggleFavorite => {
+                    if self.files.is_none() {
+                        self.toggle_favorite(catalog, store);
+                    }
+                }
+                Command::Activate => self.activate_selected(catalog, store, runner, 0),
             }
         }
     }
@@ -862,8 +869,10 @@ impl Surface {
         catalog: &Catalog,
         store: Option<&Rc<Store>>,
         runner: Option<&extensions::Runner>,
+        action: usize,
     ) {
-        match self.activate(catalog, store) {
+        match self.activate(catalog, store, action) {
+            Activation::CopyAnswer => self.copy_answer(),
             Activation::Done => self.dismiss(),
             Activation::StayOpen => {}
             Activation::Confirm(pending) => {
@@ -893,15 +902,14 @@ impl Surface {
             Activation::RunExtensionAction {
                 ext,
                 cmd,
-                item,
-                action,
+                invocation,
             } => self.start_extension(
                 catalog,
                 runner,
                 store.map(AsRef::as_ref),
                 &ext,
                 &cmd,
-                extensions::Invocation::Action { item, action },
+                invocation,
             ),
             Activation::OpenPreferences => {
                 self.open_preferences(store);
@@ -1027,6 +1035,8 @@ impl Surface {
             .map(|path| Hit::File(path.to_string_lossy().into_owned()))
             .collect();
         self.list.set_rows(&rows);
+        self.result_rows = rows;
+        self.shown_ids.clear();
     }
 
     /// Shows the preferences window, building it on first use.
@@ -1109,6 +1119,7 @@ impl Surface {
 
     /// Puts a finished command's result on screen.
     fn render_extension_result(&mut self, done: &extensions::Completion) {
+        self.menu = None;
         let command = &done.command;
         match &done.result {
             extensions::Finished::Items(items) if items.as_slice().is_empty() => {
@@ -1139,6 +1150,7 @@ impl Surface {
         self.shown = hits;
         self.shown_ids.clear();
         self.list.set_rows(&rows);
+        self.result_rows = rows;
         self.update_footer(None);
     }
 
@@ -1230,51 +1242,100 @@ impl Surface {
         "Applications".to_owned()
     }
 
+    fn selected_hit(&self) -> Option<&Hit> {
+        self.list.selected().and_then(|index| self.shown.get(index))
+    }
+
+    fn selected_answer(&self) -> Option<&str> {
+        match self.selected_hit() {
+            Some(Hit::Calculation { plain }) => Some(plain),
+            None => self.answer.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn copy_answer(&mut self) {
+        if let Some(answer) = self.selected_answer() {
+            clipboard::write_text(answer);
+            self.dismiss();
+        }
+    }
+
+    fn pinned(&self, store: Option<&Store>) -> Option<bool> {
+        let id = self.shown_ids.get(self.list.selected()?)?.as_ref()?;
+        Some(store?.is_favorite(&favorite_key(id)).unwrap_or(false))
+    }
+
+    fn open_actions(&mut self, store: Option<&Store>) {
+        if let Some(source) = self.list.selected()
+            && let Some(menu) = self
+                .shown
+                .get(source)
+                .and_then(|hit| hit.action_menu(self.pinned(store)))
+        {
+            self.menu = Some((menu, source));
+            self.paint_menu();
+        }
+    }
+
+    fn paint_menu(&mut self) {
+        if let Some((menu, source)) = &self.menu {
+            self.list.set_actions(menu);
+            self.panel.set_footer(
+                &self.result_rows[*source].title,
+                &[("↑↓", "Move"), ("↩", "Choose"), ("Esc", "Cancel")],
+            );
+        }
+    }
+
     /// Says what Cmd-Return would do to the row under the selection.
     ///
     /// Not what it just did. A footer holding "Pinned" after the fact is a
     /// label that has stopped describing anything — the owner reported it
     /// as text that got stuck, which is exactly what it was.
     fn update_footer(&mut self, store: Option<&Store>) {
-        if let Some(Hit::ExtensionItem { cmd, action, .. }) =
-            self.list.selected().and_then(|index| self.shown.get(index))
-        {
-            self.panel.set_footer(
-                cmd,
-                if action.is_some() {
-                    &[("↩", "Run"), ("Esc", "Dismiss")]
-                } else {
-                    &[("Esc", "Dismiss")]
-                },
-            );
+        if self.awaiting.is_some() {
+            self.panel
+                .set_footer("Argument", &[("↩", "Run"), ("Esc", "Cancel")]);
             return;
         }
-        if self.answer.is_some() {
+        let hit = self.selected_hit();
+        self.panel.set_answering(self.selected_answer().is_some());
+        if self.answer.is_some() && hit.is_none() {
             return;
         }
-        let pinned = self
-            .list
-            .selected()
-            .and_then(|index| self.shown_ids.get(index))
-            .and_then(Option::as_ref)
-            .zip(store)
-            .map(|(id, store)| store.is_favorite(&favorite_key(id)).unwrap_or(false));
-
         let context = self.context_label();
-        match pinned {
-            Some(true) => self
-                .panel
-                .set_footer(&context, &[("⌘↩", "Unpin"), ("↩", "Open")]),
-            Some(false) => self
-                .panel
-                .set_footer(&context, &[("⌘↩", "Pin"), ("↩", "Open")]),
-            // Nothing pinnable under the selection: a calculation, a file,
-            // a heading, or an empty list.
-            None if self.list.selected().is_some() => {
-                self.panel.set_footer(&context, &[("↩", "Open")]);
-            }
-            None => self.panel.set_footer(&context, &[]),
+        let mut keys = Vec::new();
+        let has_actions = hit.is_some_and(Hit::has_actions);
+        if has_actions {
+            keys.push(("⌘K", "Actions"));
         }
+        let context = match hit {
+            Some(Hit::ExtensionItem(item)) => {
+                if has_actions {
+                    keys.push(("↩", "Run"));
+                }
+                keys.push(("Esc", "Dismiss"));
+                &item.cmd
+            }
+            Some(Hit::Calculation { .. }) => {
+                keys.extend([("⌘V", "Replace Selection"), ("↩", "Copy")]);
+                "Calculator"
+            }
+            _ => {
+                if has_actions {
+                    if let Some(pinned) = self.pinned(store) {
+                        keys.push(("⌘↩", if pinned { "Unpin" } else { "Pin" }));
+                    }
+                    keys.push(("↩", "Open"));
+                }
+                if self.files.is_some() {
+                    keys.push(("Esc", "Close"));
+                }
+                &context
+            }
+        };
+        self.panel.set_footer(context, &keys);
     }
 
     /// Pins the selected row, or unpins it, and says which it became.
@@ -1398,6 +1459,8 @@ impl Surface {
         self.shown.clear();
         self.shown_ids.clear();
         self.list.set_message(message);
+        self.answer = None;
+        self.update_footer(None);
     }
 
     /// Switches the panel into argument entry for a Quicklink.
@@ -1418,6 +1481,7 @@ impl Surface {
             symbol: None,
             icon_path: None,
         }]);
+        self.update_footer(None);
     }
 
     /// Substitutes the typed text into the waiting Quicklink and opens it.
@@ -1489,6 +1553,7 @@ impl Surface {
             symbol: None,
             icon_path: None,
         }]);
+        self.update_footer(None);
     }
 
     /// Rebuilds the rows for the current query.
@@ -1498,6 +1563,9 @@ impl Surface {
     /// already moved past reads as lag.
     fn refresh(&mut self, catalog: &Catalog, store: Option<&Store>) {
         const MAX_CATCHUP: usize = 4;
+        self.menu = None;
+        self.answer = None;
+        self.panel.set_answering(false);
 
         // While an argument is being typed the text is not a query. Running
         // the corpus search over it replaced the prompt with "No matches"
@@ -1506,26 +1574,18 @@ impl Surface {
         if self.awaiting.is_some() {
             // Its own footer: the one left by the state before it names
             // keys that do nothing here, which is worse than naming none.
-            let context = self.context_label();
-            self.panel
-                .set_footer(&context, &[("↩", "Run"), ("Esc", "Cancel")]);
+            self.update_footer(store);
             return;
         }
 
         if self.files.is_some() {
             self.refresh_files();
-            let context = self.context_label();
-            let keys: &[(&str, &str)] = if self.list.selected().is_some() {
-                &[("↩", "Open"), ("Esc", "Close")]
-            } else {
-                &[("Esc", "Close")]
-            };
-            self.panel.set_footer(&context, keys);
+            self.update_footer(store);
             return;
         }
 
         for _ in 0..MAX_CATCHUP {
-            let rendered = render(
+            let (rendered, rows) = render(
                 &mut self.matcher,
                 &self.field,
                 &mut self.list,
@@ -1534,6 +1594,7 @@ impl Surface {
                 catalog,
                 store,
             );
+            self.result_rows = rows;
             if rendered == self.field.query() {
                 self.update_footer(store);
                 return;
@@ -1541,7 +1602,7 @@ impl Surface {
         }
     }
 
-    fn activate(&self, catalog: &Catalog, store: Option<&Rc<Store>>) -> Activation {
+    fn activate(&self, catalog: &Catalog, store: Option<&Rc<Store>>, action: usize) -> Activation {
         let Some(index) = self.list.selected() else {
             return Activation::Done;
         };
@@ -1550,10 +1611,7 @@ impl Surface {
         };
 
         let bundle_id = match hit {
-            Hit::Calculation { plain } => {
-                clipboard::write_text(plain);
-                return Activation::Done;
-            }
+            Hit::Calculation { .. } => return Activation::CopyAnswer,
             Hit::Snippet { id } => {
                 insert_snippet(id, &catalog.snippets);
                 return Activation::Done;
@@ -1605,20 +1663,7 @@ impl Surface {
                 };
             }
             Hit::Application(ItemId::App(bundle_id)) => bundle_id,
-            Hit::ExtensionItem {
-                ext,
-                cmd,
-                item,
-                action: Some(action),
-            } => {
-                return Activation::RunExtensionAction {
-                    ext: ext.clone(),
-                    cmd: cmd.clone(),
-                    item: item.clone(),
-                    action: action.clone(),
-                };
-            }
-            Hit::ExtensionItem { action: None, .. } => return Activation::StayOpen,
+            Hit::ExtensionItem(item) => return item.activation(action),
             Hit::Header | Hit::Application(_) => {
                 return Activation::Done;
             }
@@ -1659,12 +1704,7 @@ fn extension_item_row(ext: &str, cmd: &str, item: &kestrel_ext::protocol::Item) 
         symbol: None,
         icon_path: None,
     };
-    let hit = Hit::ExtensionItem {
-        ext: ext.to_owned(),
-        cmd: cmd.to_owned(),
-        item: item.id.clone(),
-        action: item.primary_action().map(|action| action.id.clone()),
-    };
+    let hit = Hit::ExtensionItem(ExtensionItem::new(ext, cmd, item));
     (row, hit)
 }
 
@@ -1750,7 +1790,7 @@ fn render(
     shown_ids: &mut Vec<Option<ItemId>>,
     catalog: &Catalog,
     store: Option<&Store>,
-) -> String {
+) -> (String, Vec<Row>) {
     let query = field.query();
     let now = now_seconds();
     let usage = history(store, &query);
@@ -1822,7 +1862,7 @@ fn render(
         list.set_rows(&rows);
     }
 
-    query
+    (query, rows)
 }
 
 /// Applies one keystroke to an open confirmation gate, running the command
@@ -2848,11 +2888,69 @@ mod tests {
         let (row, hit) = extension_item_row("dev.test", "hello", note);
         assert_eq!(row.title, "Greeting");
         assert_eq!(row.subtitle.as_deref(), Some("Read only"));
-        assert!(matches!(hit, Hit::ExtensionItem { action: None, .. }));
+        assert!(hit.action_menu(None).is_none());
+        let Hit::ExtensionItem(note) = hit else {
+            panic!("expected extension item")
+        };
+        assert!(matches!(note.activation(0), Activation::StayOpen));
         let (_, hit) = extension_item_row("dev.test", "hello", message);
+        let Hit::ExtensionItem(message) = hit else {
+            panic!("expected extension item")
+        };
         assert!(
-            matches!(hit, Hit::ExtensionItem {ext, cmd, item, action: Some(action)} if (ext.as_str(), cmd.as_str(), item.as_str(), action.as_str()) == ("dev.test", "hello", "message", "copy"))
+            matches!(message.activation(0), Activation::RunExtensionAction {ext, cmd, invocation: extensions::Invocation::Action {item, action}} if (ext.as_str(), cmd.as_str(), item.as_str(), action.as_str()) == ("dev.test", "hello", "message", "copy"))
         );
+    }
+
+    #[test]
+    fn choosing_a_secondary_action_builds_its_own_invocation() {
+        let item = serde_json::from_str(r#"{"id":"number","title":"42","actions":[{"id":"paste","title":"Insert"},{"id":"copy","title":"Copy","primary":true}]}"#).unwrap();
+        let (_, hit) = extension_item_row("dev.calc", "calculate", &item);
+        let mut menu = hit.action_menu(None).unwrap();
+        menu.handle(Command::MoveDown);
+        let MenuOutcome::Choose(MenuChoice::Declared(index)) = menu.handle(Command::Activate)
+        else {
+            panic!("expected a declared action")
+        };
+        let Hit::ExtensionItem(item) = hit else {
+            panic!("expected extension item")
+        };
+        assert!(
+            matches!(item.activation(index), Activation::RunExtensionAction {ext, cmd, invocation: extensions::Invocation::Action {item, action}} if (ext.as_str(), cmd.as_str(), item.as_str(), action.as_str()) == ("dev.calc", "calculate", "number", "paste"))
+        );
+    }
+
+    #[test]
+    fn built_in_choices_dispatch_the_existing_shortcuts() {
+        for (hit, pinned, first, last) in [
+            (
+                Hit::Preferences,
+                Some(true),
+                Command::Activate,
+                Command::ToggleFavorite,
+            ),
+            (
+                Hit::File("test.txt".into()),
+                None,
+                Command::Activate,
+                Command::Activate,
+            ),
+            (
+                Hit::Calculation { plain: "42".into() },
+                None,
+                Command::CopyAnswer,
+                Command::ReplaceSelection,
+            ),
+        ] {
+            let mut menu = hit.action_menu(pinned).unwrap();
+            for expected in [first, last] {
+                assert!(
+                    matches!(menu.handle(Command::Activate), MenuOutcome::Choose(MenuChoice::Shortcut(key)) if key == expected)
+                );
+                menu.handle(Command::MoveDown);
+            }
+        }
+        assert!(Hit::Header.action_menu(None).is_none());
     }
 
     #[test]

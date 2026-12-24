@@ -127,6 +127,25 @@ pub struct ResultList {
 }
 
 impl ResultList {
+    /// Paint the visible choices using the same row slots as the underlying results.
+    pub fn set_actions<T: Copy>(&mut self, menu: &crate::actions::ActionMenu<T>) {
+        let (page, selected) = menu.page();
+        let rows: Vec<_> = page
+            .iter()
+            .map(|(title, _)| Row {
+                emphasis: Emphasis::Normal,
+                title: title.clone(),
+                subtitle: None,
+                highlights: Vec::new(),
+                pinned: false,
+                symbol: None,
+                icon_path: None,
+            })
+            .collect();
+        self.set_rows(&rows);
+        self.select(selected);
+    }
+
     #[must_use]
     pub fn new(mtm: MainThreadMarker, width: f64, height: f64) -> Self {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));

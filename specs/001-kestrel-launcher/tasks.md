@@ -117,10 +117,18 @@ stories are built is a rewrite, not a refactor.
   for that match to happen — true since the first commit, in the search field as much as in
   Preferences. The menu built for it is never drawn. *(Seventeenth.)*
 
-- [X] T156 Reaching the owner's installed copy. `rm -rf` plus `cp` leaves LaunchServices pointing
+- [X] T157 Reaching the owner's installed copy. `rm -rf` plus `cp` leaves LaunchServices pointing
   at a bundle that no longer exists and `open` fails with `error -600`, which says `procNotFound`
   and reads as a broken build. `scripts/install.sh` builds, signs, stops the running copy,
   replaces the bundle, re-registers it, launches it and checks it is actually running.
+
+- [X] T156 **Found 2026-12-24 by audit; no task owned this.** Open the selected result's action
+  menu with Cmd-K (FR-006). Return already ran the primary action, but there was no way to
+  discover the other shortcuts or run an extension item's other declared actions.
+  - **Why this is not a small fix.** T149 kept only the primary action ID. The menu needs each
+    action's title and ID, even when there are more choices than visible rows. Its selection
+    must be independent of the result selection: Escape restores that result, and Return
+    dispatches the choice against it through the same handler as the shortcut.
 
 - [X] T149 **Found 2026-12-23 by audit; no task owned this.** Run an extension result's own action
   (spec US1 line 50: "that result's primary action runs"). The whole mechanism exists and nothing

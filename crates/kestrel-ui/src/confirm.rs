@@ -53,6 +53,7 @@ impl Confirmation {
     /// escape wants out, not a re-reading of which option is highlighted.
     pub fn handle(&mut self, command: Command) -> Outcome {
         match command {
+            Command::OpenActions => Outcome::Pending,
             Command::MoveUp | Command::MoveDown => {
                 self.choice = match self.choice {
                     Choice::Cancel => Choice::Confirm,

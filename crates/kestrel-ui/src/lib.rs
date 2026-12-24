@@ -14,6 +14,7 @@ pub mod search;
 
 pub mod results;
 
+pub mod actions;
 pub mod confirm;
 
 pub mod preferences;

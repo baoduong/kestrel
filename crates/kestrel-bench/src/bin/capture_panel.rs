@@ -93,6 +93,18 @@ fn place(
     panel.set_content_height(mtm, rows);
 }
 
+fn show_actions(list: &mut ResultList, panel: &Panel) {
+    let mut menu =
+        kestrel_ui::actions::ActionMenu::new(vec![("Open".into(), ()), ("Unpin".into(), ())])
+            .expect("two actions");
+    menu.handle(kestrel_ui::search::Command::MoveDown);
+    list.set_actions(&menu);
+    panel.set_footer(
+        "Zentty",
+        &[("↑↓", "Move"), ("↩", "Choose"), ("Esc", "Cancel")],
+    );
+}
+
 fn main() {
     let mtm = MainThreadMarker::new().expect("probes run on the main thread");
     let _ = std::fs::create_dir_all(OUT);
@@ -105,6 +117,10 @@ fn main() {
     panel.raise_footer();
 
     println!("Captured:");
+    let capture = |list: &ResultList, name: &str| {
+        place(mtm, &panel, list, &field, list.content_height());
+        shoot(mtm, &panel, &field, name);
+    };
 
     list.set_rows(&[
         heading("Favourites"),
@@ -113,14 +129,18 @@ fn main() {
         row("Passwords", "com.apple.Passwords", "key.fill", false),
         row("TextEdit", "com.apple.TextEdit", "doc.text", false),
     ]);
-    panel.set_footer("Applications", &[("⌘↩", "Unpin"), ("↩", "Open")]);
-    place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, &field, "favourites");
+    panel.set_footer(
+        "Applications",
+        &[("⌘K", "Actions"), ("⌘↩", "Unpin"), ("↩", "Open")],
+    );
+    capture(&list, "favourites");
+
+    show_actions(&mut list, &panel);
+    capture(&list, "actions");
 
     list.set_message("No matches");
     panel.set_footer("Applications", &[]);
-    place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, &field, "no-matches");
+    capture(&list, "no-matches");
 
     list.set_rows(&[Row {
         emphasis: Emphasis::Answer,
@@ -132,8 +152,7 @@ fn main() {
         icon_path: None,
     }]);
     panel.set_footer("Calculator", &[("↩", "Copy")]);
-    place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, &field, "calculation");
+    capture(&list, "calculation");
 
     list.set_rows(&[
         Row {
@@ -169,8 +188,7 @@ fn main() {
         "Empty Trash",
         &[("↑↓", "Move"), ("↩", "Choose"), ("Esc", "Cancel")],
     );
-    place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, &field, "gate");
+    capture(&list, "gate");
 
     // Tabular figures or not: with a proportional face "1111" is visibly
     // narrower than "8888", with tabular ones they are the same width.
@@ -185,15 +203,13 @@ fn main() {
     };
     list.set_rows(&[digits("1111"), digits("8888")]);
     panel.set_footer("Calculator", &[("↩", "Copy")]);
-    place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, &field, "tabular-figures");
+    capture(&list, "tabular-figures");
 
     // A message straight after an answer: proves the 28 pt styling does not
     // survive into the state that follows it.
     list.set_message("No matches");
     panel.set_footer("Applications", &[]);
-    place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, &field, "message-after-answer");
+    capture(&list, "message-after-answer");
 
     panel.hide();
     println!("\nCompare against figcraft/kestrel-concept.png");

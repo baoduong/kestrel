@@ -34,6 +34,7 @@ pub enum Command {
     ReplaceSelection,
     /// Cmd-Return: pin the selected item, or unpin it.
     ToggleFavorite,
+    OpenActions,
 }
 
 #[derive(Default)]
