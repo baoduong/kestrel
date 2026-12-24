@@ -646,13 +646,17 @@ fn style_for(emphasis: Emphasis) -> (Retained<NSFont>, Retained<NSColor>) {
             NSFont::systemFontOfSize(HEADER_FONT_SIZE),
             NSColor::secondaryLabelColor(),
         ),
-        // The concept asks for tabular figures so a result that updates on
-        // every keystroke does not shuffle sideways. objc2 exports neither
-        // the monospaced-digit constructor nor the font descriptor feature
-        // that would set it, so this is the proportional face at the right
-        // size: the size is the part that makes it read as the answer.
+        // Tabular figures, so a result that updates on every keystroke does
+        // not shuffle sideways as its digits change width. This was written
+        // as impossible — objc2 does export the constructor, behind the
+        // NSFontDescriptor feature the crate was not asking for.
+        //
+        // SAFETY: NSFontWeightRegular is a CGFloat constant exported by
+        // AppKit, read on the main thread as every caller of style_for is.
         Emphasis::Answer => (
-            NSFont::systemFontOfSize(ANSWER_FONT_SIZE),
+            NSFont::monospacedDigitSystemFontOfSize_weight(ANSWER_FONT_SIZE, unsafe {
+                objc2_app_kit::NSFontWeightRegular
+            }),
             NSColor::labelColor(),
         ),
         Emphasis::Question => (

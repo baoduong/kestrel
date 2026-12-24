@@ -172,6 +172,22 @@ fn main() {
     place(mtm, &panel, &list, &field, list.content_height());
     shoot(mtm, &panel, &field, "gate");
 
+    // Tabular figures or not: with a proportional face "1111" is visibly
+    // narrower than "8888", with tabular ones they are the same width.
+    let digits = |text: &str| Row {
+        emphasis: Emphasis::Answer,
+        title: text.to_owned(),
+        subtitle: None,
+        highlights: Vec::new(),
+        pinned: false,
+        symbol: None,
+        icon_path: None,
+    };
+    list.set_rows(&[digits("1111"), digits("8888")]);
+    panel.set_footer("Calculator", &[("↩", "Copy")]);
+    place(mtm, &panel, &list, &field, list.content_height());
+    shoot(mtm, &panel, &field, "tabular-figures");
+
     // A message straight after an answer: proves the 28 pt styling does not
     // survive into the state that follows it.
     list.set_message("No matches");

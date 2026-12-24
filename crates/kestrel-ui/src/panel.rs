@@ -120,6 +120,8 @@ pub const GAP: f64 = 8.0;
 /// What a panel measures with no rows at all.
 pub const BASE_HEIGHT: f64 = QUERY_HEIGHT + GAP + GAP + FOOTER_HEIGHT;
 const FOOTER_FONT_SIZE: f64 = 12.0;
+/// The panel's corner, from the concept.
+const CORNER_RADIUS: f64 = 12.0;
 const HEIGHT: f64 = 420.0;
 
 /// Fraction of the screen height the panel's top edge sits below. Centring
@@ -209,6 +211,15 @@ impl Panel {
         content.setMaterial(NSVisualEffectMaterial::HUDWindow);
         content.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         content.setState(NSVisualEffectState::Active);
+        // The window is borderless and clear, so whatever shape this view
+        // takes is the shape of the panel. Left square, it filled its frame
+        // to the corner and read as a grey box with a hairline around it,
+        // against rounded icons and a rounded selection inside it.
+        content.setWantsLayer(true);
+        if let Some(layer) = content.layer() {
+            layer.setCornerRadius(CORNER_RADIUS);
+            layer.setMasksToBounds(true);
+        }
         let label = |x: f64, width: f64, right: bool| {
             let field = objc2_app_kit::NSTextField::initWithFrame(
                 objc2_app_kit::NSTextField::alloc(mtm),
