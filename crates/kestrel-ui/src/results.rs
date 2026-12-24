@@ -332,14 +332,20 @@ impl ResultList {
         self.paint_selection();
     }
 
-    /// Puts every title back to ordinary body geometry and colour.
+    /// Puts every row back to plain body text with nothing beside it.
     ///
     /// `set_rows` leaves a row styled for whatever it last held, and the
     /// message states write text without restoring any of it — so a plain
     /// "No matches" shown after a calculation inherited the answer's 28 pt
     /// font and the frame that went with it.
-    fn reset_titles(&self) {
+    fn reset_rows(&self) {
         let height = self.container.frame().size.height;
+        for pin in &self.pins {
+            // The message states cleared icons and text and left these, so
+            // a pin outlived the list it belonged to. The short empty-state
+            // panel then drew it over the footer, beside "Applications".
+            pin.setHidden(true);
+        }
         for (index, title) in self.titles.iter().enumerate() {
             let (font, colour) = style_for(Emphasis::Normal);
             title.setFont(Some(&font));
@@ -356,7 +362,7 @@ impl ResultList {
     /// Shows a message in place of results, for the empty state.
     pub fn set_message(&mut self, message: &str) {
         self.shown = 0;
-        self.reset_titles();
+        self.reset_rows();
         // Selects nothing, but occupies the row it is drawn into.
         self.occupied = 1;
         self.selected = 0;
@@ -386,7 +392,7 @@ impl ResultList {
         const CHARS_PER_ROW: usize = 76;
 
         self.shown = 0;
-        self.reset_titles();
+        self.reset_rows();
         self.selected = 0;
         self.indent_titles(false);
         for title in &self.titles {
@@ -427,7 +433,7 @@ impl ResultList {
     /// sentence that says where to go and what to turn on.
     pub fn set_two_line_message(&mut self, headline: &str, remedy: &str) {
         self.shown = 0;
-        self.reset_titles();
+        self.reset_rows();
         self.occupied = 1;
         self.selected = 0;
         self.indent_titles(false);
