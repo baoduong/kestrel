@@ -14,8 +14,7 @@ pub use spotlight::{FileEmptyState, empty_state_for_query, empty_state_for_scope
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSColor, NSFont, NSForegroundColorAttributeName, NSImageView, NSLineBreakMode, NSTextField,
-    NSView, NSWorkspace,
+    NSColor, NSFont, NSImageView, NSLineBreakMode, NSTextField, NSView, NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSMutableAttributedString, NSPoint, NSRange, NSRect,
@@ -30,6 +29,12 @@ const ICON_SIZE: f64 = 24.0;
 const TITLE_FONT_SIZE: f64 = 17.0;
 /// Headings sit above a group rather than in it, so they read as smaller.
 const HEADER_FONT_SIZE: f64 = 12.0;
+const SUBTITLE_FONT_SIZE: f64 = 13.0;
+/// The subtitle's own width; its right edge sits on the row's right margin.
+const SUBTITLE_WIDTH: f64 = 240.0;
+/// What the title gets: everything from the icon gutter to 12 pt short of
+/// where the subtitle begins.
+const TITLE_WIDTH: f64 = 680.0 - PADDING * 2.0 - ICON_SIZE - 12.0 - SUBTITLE_WIDTH - 12.0;
 
 pub struct Row {
     /// A section heading rather than a result. Drawn smaller and dimmer,
@@ -100,22 +105,33 @@ impl ResultList {
             // where the file actually is.
             let title = label(
                 mtm,
-                width * 0.52,
+                TITLE_WIDTH,
                 y + 8.0,
                 TITLE_FONT_SIZE,
                 true,
                 NSLineBreakMode::ByTruncatingTail,
             );
             title.setFrameOrigin(NSPoint::new(PADDING + ICON_SIZE + 12.0, y + 8.0));
+            // Full contrast on every title. Dimming the unselected ones made
+            // seven results out of eight read as disabled, and the selection
+            // already has a fill of its own to say which is which.
+            title.setTextColor(Some(&NSColor::labelColor()));
+            // Right-aligned and ending where the row ends, so the two ends
+            // of a row connect instead of reading as two unrelated lists
+            // with a gap down the middle.
             let subtitle = label(
                 mtm,
-                width * 0.38,
+                SUBTITLE_WIDTH,
                 y + 8.0,
-                13.0,
+                SUBTITLE_FONT_SIZE,
                 false,
                 NSLineBreakMode::ByTruncatingMiddle,
             );
-            subtitle.setFrameOrigin(NSPoint::new(width * 0.58, y + 10.0));
+            subtitle.setAlignment(objc2_app_kit::NSTextAlignment::Right);
+            subtitle.setTextColor(Some(&NSColor::tertiaryLabelColor()));
+            // Anchored so its right edge lands on the row's right margin,
+            // with a 12 pt gap guaranteed before the title's right edge.
+            subtitle.setFrameOrigin(NSPoint::new(width - PADDING - SUBTITLE_WIDTH, y + 10.0));
 
             container.addSubview(&icon);
             container.addSubview(&title);
@@ -408,11 +424,16 @@ fn highlighted(title: &str, positions: &[u32]) -> Retained<NSAttributedString> {
         utf16_offset += width;
     }
 
-    let accent = NSColor::controlAccentColor();
+    // Weight rather than colour. Accent-blue text on the accent-tinted
+    // selection loses contrast exactly on the row that matters most, and
+    // Spotlight marks its matches the same way.
+    let bold = NSFont::boldSystemFontOfSize(TITLE_FONT_SIZE);
     for (location, length) in marks {
         let range = NSRange { location, length };
+        // SAFETY: every range is counted in UTF-16 units from the same
+        // string this attributed string was built from.
         unsafe {
-            attributed.addAttribute_value_range(NSForegroundColorAttributeName, &accent, range);
+            attributed.addAttribute_value_range(objc2_app_kit::NSFontAttributeName, &bold, range);
         }
     }
 
