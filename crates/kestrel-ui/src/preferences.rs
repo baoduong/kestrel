@@ -56,7 +56,10 @@ use list_editor::ListSection;
 use snippets_tab::SnippetsToggleSection;
 
 const WIDTH: f64 = 620.0;
-const HEIGHT: f64 = 540.0;
+/// What `NSTabView`'s own control strip takes above the pane it shows.
+/// Measured rather than guessed would need a laid-out tab view to ask, and
+/// the strip is a fixed system control.
+const TAB_STRIP: f64 = 34.0;
 const MARGIN: f64 = 18.0;
 const SECTION_GAP: f64 = 16.0;
 
@@ -188,7 +191,7 @@ fn build_snippets_tab(
 
 /// Allocates and initializes the titled, closable preferences window itself
 /// (not yet holding any content view).
-fn build_window(mtm: MainThreadMarker) -> Retained<Window> {
+fn build_window(mtm: MainThreadMarker, height: f64) -> Retained<Window> {
     let style =
         NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable;
     // The designated initializer is declared on NSWindow, so the typed
@@ -204,7 +207,7 @@ fn build_window(mtm: MainThreadMarker) -> Retained<Window> {
     let window: Retained<Window> = unsafe {
         msg_send![
             Window::alloc(mtm),
-            initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, HEIGHT)),
+            initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, height)),
             styleMask: style,
             backing: NSBackingStoreType::Buffered,
             defer: false,
@@ -255,7 +258,6 @@ impl PreferencesWindow {
     #[must_use]
     pub fn new(mtm: MainThreadMarker, store: Rc<Store>) -> Self {
         let content_width = WIDTH - 2.0 * MARGIN;
-        let content_height = HEIGHT - 2.0 * MARGIN;
 
         let general = GeneralSection::new(mtm, Rc::clone(&store), content_width);
         chain_key_views(&[
@@ -278,10 +280,22 @@ impl PreferencesWindow {
 
         let (search_view, excluded_applications, excluded_folders) =
             build_search_tab(mtm, Rc::clone(&store), content_width);
-        let extensions =
-            ExtensionsSection::new(mtm, Rc::clone(&store), content_width, content_height);
         let (snippets_view, snippets_toggle, expansion_exclusions) =
-            build_snippets_tab(mtm, store, content_width);
+            build_snippets_tab(mtm, Rc::clone(&store), content_width);
+
+        // Every pane but Extensions measures itself as it lays out, so the
+        // tallest of them is what the window actually needs. 540 was a
+        // number that happened to be big enough, which is a different
+        // thing and leaves slack under the short panes.
+        let natural = [&general.view, &hotkeys.view, &search_view, &snippets_view]
+            .into_iter()
+            .map(|view| view.frame().size.height)
+            .fold(0.0_f64, f64::max);
+
+        // Extensions fills whatever it is given rather than measuring, so
+        // it is built last and given the height the others settled on.
+        let extensions = ExtensionsSection::new(mtm, store, content_width, natural);
+        let content_height = natural;
 
         let tab_view = NSTabView::initWithFrame(
             NSTabView::alloc(mtm),
@@ -296,7 +310,7 @@ impl PreferencesWindow {
         tab_view.addTabViewItem(&tab("Snippets", &snippets_view, &snippets_toggle.checkbox));
         tab_view.addTabViewItem(&tab("Extensions", &extensions.view, &extensions.table));
 
-        let window = build_window(mtm);
+        let window = build_window(mtm, content_height + 2.0 * MARGIN + TAB_STRIP);
         window.setContentView(Some(&tab_view));
         window.setInitialFirstResponder(Some(&general.appearance_popup));
 
