@@ -398,9 +398,12 @@ fn items(
 
     let preferences = std::iter::once(SearchableItem {
         id: ItemId::Command(PREFERENCES_ID.to_owned()),
-        title: "Preferences".to_owned(),
+        // The same string the row draws. Match positions are counted
+        // against this title and applied to that one, so two spellings of
+        // the same thing would mark the wrong characters.
+        title: "Settings".to_owned(),
         subtitle: Some("Kestrel".to_owned()),
-        keywords: vec!["settings".to_owned(), "options".to_owned()],
+        keywords: vec!["preferences".to_owned(), "options".to_owned()],
         icon: IconRef::SystemSymbol("slider.horizontal.3".into()),
         source: ItemSource::System,
         actions: Vec::new(),
@@ -979,6 +982,7 @@ impl Surface {
                 highlights: Vec::new(),
                 // iconForFile answers for any path, not just bundles, so a
                 // document shows its own icon for the cost of passing it.
+                symbol: None,
                 icon_path: Some(path.to_string_lossy().into_owned()),
             })
             .collect();
@@ -1088,6 +1092,7 @@ impl Surface {
                 title: title.clone(),
                 subtitle: None,
                 highlights: Vec::new(),
+                symbol: None,
                 icon_path: None,
             })
             .collect();
@@ -1358,6 +1363,7 @@ impl Surface {
             title: link.name.clone(),
             subtitle: Some("Type an argument, then Return".to_owned()),
             highlights: Vec::new(),
+            symbol: None,
             icon_path: None,
         }]);
     }
@@ -1420,6 +1426,7 @@ impl Surface {
             title,
             subtitle: Some("Type the text, then Return".to_owned()),
             highlights: Vec::new(),
+            symbol: None,
             icon_path: None,
         }]);
     }
@@ -1573,9 +1580,9 @@ fn mode_row(id: &ItemId, indices: &[u32]) -> Option<(Row, Hit)> {
     let ItemId::Command(command) = id else {
         return None;
     };
-    let (title, hit) = match command.as_str() {
-        PREFERENCES_ID => ("Preferences", Hit::Preferences),
-        SEARCH_FILES_ID => ("Search Files", Hit::SearchFiles),
+    let (title, symbol, hit) = match command.as_str() {
+        PREFERENCES_ID => ("Settings", "slider.horizontal.3", Hit::Preferences),
+        SEARCH_FILES_ID => ("Search Files", "doc.text.magnifyingglass", Hit::SearchFiles),
         _ => return None,
     };
     Some((
@@ -1584,6 +1591,7 @@ fn mode_row(id: &ItemId, indices: &[u32]) -> Option<(Row, Hit)> {
             title: title.to_owned(),
             subtitle: Some("Kestrel".to_owned()),
             highlights: indices.to_vec(),
+            symbol: Some(symbol.to_owned()),
             icon_path: None,
         },
         hit,
@@ -1616,6 +1624,7 @@ fn extension_row(catalog: &Catalog, id: &ItemId, indices: &[u32]) -> Option<(Row
             highlights: indices.to_vec(),
             // The manifest has declared an icon since US6 and nothing read
             // it, so every extension command showed the same blank gutter.
+            symbol: None,
             icon_path: installed
                 .manifest
                 .icon
@@ -1676,6 +1685,7 @@ fn render(
             title: answer.display.clone(),
             subtitle: Some(query.clone()),
             highlights: Vec::new(),
+            symbol: Some("equal".to_owned()),
             icon_path: None,
         });
         shown.push(Hit::Calculation {
@@ -1743,6 +1753,7 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
         title: title.to_owned(),
         subtitle: None,
         highlights: Vec::new(),
+        symbol: None,
         icon_path: None,
     };
     vec![
@@ -1751,6 +1762,7 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
             title: confirmation.prompt().to_owned(),
             subtitle: None,
             highlights: Vec::new(),
+            symbol: None,
             icon_path: None,
         },
         choice("Cancel", Emphasis::Normal),
@@ -1892,6 +1904,7 @@ fn build_rows(
                 title: snippet.name.clone(),
                 subtitle: Some(preview(&snippet.body)),
                 highlights: result.indices.clone(),
+                symbol: Some("text.quote".to_owned()),
                 icon_path: None,
             });
             shown.push(Hit::Snippet { id: id.clone() });
@@ -1915,6 +1928,7 @@ fn build_rows(
                 title: link.name.clone(),
                 subtitle: Some(link.destination.clone()),
                 highlights: result.indices.clone(),
+                symbol: Some("link".to_owned()),
                 icon_path: None,
             });
             shown.push(Hit::Quicklink { id: id.clone() });
@@ -1942,6 +1956,7 @@ fn build_rows(
                     "System".to_owned()
                 }),
                 highlights: result.indices.clone(),
+                symbol: Some("gearshape".to_owned()),
                 icon_path: None,
             });
             shown.push(Hit::SystemCommand(*command));
@@ -1960,6 +1975,7 @@ fn build_rows(
             title: app.name.clone(),
             subtitle: Some(app.bundle_id.clone()),
             highlights: result.indices.clone(),
+            symbol: None,
             icon_path: Some(app.path.to_string_lossy().into_owned()),
         });
         shown.push(Hit::Application(result.item_id.clone()));
@@ -1982,6 +1998,7 @@ fn push_header(
         title: title.to_owned(),
         subtitle: None,
         highlights: Vec::new(),
+        symbol: None,
         icon_path: None,
     });
     shown.push(Hit::Header);
@@ -2628,10 +2645,10 @@ mod tests {
             .find(|item| matches!(&item.id, ItemId::Command(id) if id == PREFERENCES_ID))
             .expect("preferences should be searchable");
 
-        assert_eq!(found.title, "Preferences");
+        assert_eq!(found.title, "Settings");
         assert!(
-            found.keywords.iter().any(|k| k == "settings"),
-            "someone looking for settings should find it"
+            found.keywords.iter().any(|k| k == "preferences"),
+            "the old name has to keep finding it"
         );
         assert!(matches!(
             mode_row(&found.id, &[]),

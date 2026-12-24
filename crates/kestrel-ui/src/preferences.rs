@@ -211,7 +211,8 @@ fn build_window(mtm: MainThreadMarker) -> Retained<Window> {
             defer: false,
         ]
     };
-    window.setTitle(&NSString::from_str("Kestrel Preferences"));
+    // macOS has called this Settings since Ventura.
+    window.setTitle(&NSString::from_str("Settings"));
     // NSWindow releases itself when closed by default, which is right for a
     // document window the application forgets about and wrong for one it
     // keeps a handle to. The launcher builds this once and reopens it, so

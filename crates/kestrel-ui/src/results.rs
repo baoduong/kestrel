@@ -65,12 +65,19 @@ pub struct Row {
     pub subtitle: Option<String>,
     /// Grapheme positions in `title` that the query matched, from the matcher.
     pub highlights: Vec<u32>,
+    /// An SF Symbol to draw when there is no file icon, so a row without
+    /// one keeps the same anatomy as a row with one instead of leaving a
+    /// hole where the gutter is.
+    pub symbol: Option<String>,
     /// Bundle path whose icon to show. Only the visible rows are ever loaded,
     /// so the cost is eight icons rather than one per installed application.
     pub icon_path: Option<String>,
 }
 
 pub struct ResultList {
+    /// The hairline under the query field, drawn only when rows exist. With
+    /// none, the footer's own rule is the only line the panel needs.
+    rule: Retained<objc2_app_kit::NSBox>,
     /// Which rows are headings, so navigation can step over them.
     headers: Vec<bool>,
     /// One behind each row, filled only for the selected one.
@@ -88,6 +95,17 @@ impl ResultList {
     pub fn new(mtm: MainThreadMarker, width: f64, height: f64) -> Self {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
         let container = NSView::initWithFrame(NSView::alloc(mtm), frame);
+
+        let rule = objc2_app_kit::NSBox::initWithFrame(
+            objc2_app_kit::NSBox::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, height - 1.0), NSSize::new(width, 1.0)),
+        );
+        rule.setBoxType(objc2_app_kit::NSBoxType::Custom);
+        rule.setBorderWidth(0.0);
+        rule.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
+        rule.setFillColor(&NSColor::separatorColor());
+        rule.setHidden(true);
+        container.addSubview(&rule);
 
         let mut highlights = Vec::with_capacity(VISIBLE_ROWS);
         let mut icons = Vec::with_capacity(VISIBLE_ROWS);
@@ -163,6 +181,7 @@ impl ResultList {
         }
 
         Self {
+            rule,
             headers: vec![false; VISIBLE_ROWS],
             highlights,
             container,
@@ -181,6 +200,7 @@ impl ResultList {
 
     pub fn set_rows(&mut self, rows: &[Row]) {
         self.shown = rows.len().min(VISIBLE_ROWS);
+        self.rule.setHidden(self.shown == 0);
         self.indent_titles(true);
         for index in 0..VISIBLE_ROWS {
             self.headers[index] = rows
@@ -203,7 +223,11 @@ impl ResultList {
                     // mark; every other kind is text the caller wrote.
                     let attributed = highlighted(&row.title, &row.highlights);
                     self.titles[index].setAttributedStringValue(&attributed);
-                    self.icons[index].setImage(icon_for(row.icon_path.as_deref()).as_deref());
+                    self.icons[index].setImage(
+                        icon_for(row.icon_path.as_deref())
+                            .or_else(|| symbol_for(row.symbol.as_deref()))
+                            .as_deref(),
+                    );
                 } else {
                     self.titles[index].setStringValue(&NSString::from_str(&row.title));
                     self.icons[index].setImage(None);
@@ -506,6 +530,15 @@ fn highlighted(title: &str, positions: &[u32]) -> Retained<NSAttributedString> {
     }
 
     attributed.into_super()
+}
+
+/// An SF Symbol, for rows with no file of their own to show.
+fn symbol_for(name: Option<&str>) -> Option<Retained<objc2_app_kit::NSImage>> {
+    let name = name?;
+    objc2_app_kit::NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )
 }
 
 fn icon_for(path: Option<&str>) -> Option<Retained<objc2_app_kit::NSImage>> {
