@@ -18,7 +18,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use kestrel_ext::manifest::Manifest;
-use kestrel_ext::protocol::{Effect, Extension, Host, Message, Response, Session, initialize};
+use kestrel_ext::protocol::{
+    Effect, Extension, Host, Items, Message, Response, Session, initialize,
+};
 use kestrel_ext::supervisor::Supervisor;
 use kestrel_store::Store;
 
@@ -109,8 +111,8 @@ pub fn read_manifest(root: &Path) -> Result<Manifest, String> {
 /// What a finished command produced.
 #[derive(Debug)]
 pub enum Finished {
-    /// Titles the extension returned, in its order.
-    Items(Vec<String>),
+    /// The extension's ordered results, including their actions.
+    Items(Items),
     /// Something for the launcher to do — copy, paste, open, or say.
     ///
     /// The protocol has carried this since US6 and the launcher answered
@@ -174,15 +176,21 @@ pub fn resolve_preferences(
     resolved
 }
 
+pub struct Completion {
+    pub ext: String,
+    pub command: String,
+    pub result: Finished,
+}
+
+pub enum Invocation {
+    Command(String),
+    Action { item: String, action: String },
+}
+
 struct Job {
     extension: Installed,
     command: String,
-    /// What the owner typed for this command to work on.
-    ///
-    /// The protocol has carried `params.query` from the start and the
-    /// launcher sent `""` every time, so an extension could be given a
-    /// command and never the text it was meant to act on.
-    query: String,
+    invocation: Invocation,
     preferences: BTreeMap<String, serde_json::Value>,
     timeout: Duration,
 }
@@ -190,7 +198,7 @@ struct Job {
 /// Runs extension commands away from the interaction path.
 pub struct Runner {
     jobs: Sender<Job>,
-    done: Receiver<(String, Finished)>,
+    done: Receiver<Completion>,
 }
 
 impl Runner {
@@ -201,7 +209,7 @@ impl Runner {
     #[must_use]
     pub fn start() -> Option<Self> {
         let (jobs, incoming) = channel::<Job>();
-        let (outgoing, done) = channel::<(String, Finished)>();
+        let (outgoing, done) = channel();
 
         std::thread::Builder::new()
             .name("kestrel-extensions".to_owned())
@@ -217,9 +225,15 @@ impl Runner {
                 let supervisor = Supervisor::new(NonZeroUsize::MIN);
 
                 while let Ok(job) = incoming.recv() {
-                    let title = job.command.clone();
-                    let outcome = runtime.block_on(run(&supervisor, job));
-                    if outgoing.send((title, outcome)).is_err() {
+                    let result = runtime.block_on(run(&supervisor, &job));
+                    if outgoing
+                        .send(Completion {
+                            ext: job.extension.manifest.id,
+                            command: job.command,
+                            result,
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                 }
@@ -235,13 +249,39 @@ impl Runner {
         &self,
         extension: &Installed,
         command: &str,
-        query: &str,
+        query: String,
+        preferences: BTreeMap<String, serde_json::Value>,
+    ) {
+        self.submit(extension, command, Invocation::Command(query), preferences);
+    }
+
+    pub fn run_action(
+        &self,
+        extension: &Installed,
+        command: &str,
+        item: String,
+        action: String,
+        preferences: BTreeMap<String, serde_json::Value>,
+    ) {
+        self.submit(
+            extension,
+            command,
+            Invocation::Action { item, action },
+            preferences,
+        );
+    }
+
+    fn submit(
+        &self,
+        extension: &Installed,
+        command: &str,
+        invocation: Invocation,
         preferences: BTreeMap<String, serde_json::Value>,
     ) {
         let _ = self.jobs.send(Job {
             extension: extension.clone(),
             command: command.to_owned(),
-            query: query.to_owned(),
+            invocation,
             preferences,
             timeout: extension.timeout(command),
         });
@@ -249,13 +289,13 @@ impl Runner {
 
     /// Takes a finished command, if one is ready. Never blocks.
     #[must_use]
-    pub fn take(&self) -> Option<(String, Finished)> {
+    pub fn take(&self) -> Option<Completion> {
         self.done.try_recv().ok()
     }
 }
 
 /// Drives one command through the protocol: initialize, run, shut down.
-async fn run(supervisor: &Supervisor, job: Job) -> Finished {
+async fn run(supervisor: &Supervisor, job: &Job) -> Finished {
     let manifest = &job.extension.manifest;
     let mut command = tokio::process::Command::new(job.extension.root.join(&manifest.executable));
     command.args(&manifest.args);
@@ -287,14 +327,15 @@ async fn run(supervisor: &Supervisor, job: Job) -> Finished {
     };
 
     let no_arguments = BTreeMap::new();
-    let Ok(request) = session.command(&job.command, &job.query, &no_arguments) else {
-        return Finished::Failed(format!("{} does not offer {}", manifest.name, job.command));
+    let request = match &job.invocation {
+        Invocation::Command(query) => session.command(&job.command, query, &no_arguments),
+        Invocation::Action { item, action } => session.action(&job.command, item, action),
     };
-
-    let reply = match process.request(request, job.timeout).await {
-        Ok(mut replies) => replies.recv().await,
-        Err(error) => return Finished::Failed(error.to_string()),
-    };
+    let reply = async {
+        let mut replies = process.request(request?, job.timeout).await?;
+        Ok::<_, std::io::Error>(replies.recv().await)
+    }
+    .await;
 
     // Shutdown is requested whatever the command did, so a crash is the only
     // way a child outlives its answer.
@@ -302,17 +343,15 @@ async fn run(supervisor: &Supervisor, job: Job) -> Finished {
         let _ = process.request(goodbye, job.timeout).await;
     }
 
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(error) => return Finished::Failed(error.to_string()),
+    };
     match reply {
         Some(Message::Response {
             response: Response::Items(items),
             ..
-        }) => Finished::Items(
-            items
-                .as_slice()
-                .iter()
-                .map(|item| item.title.clone())
-                .collect(),
-        ),
+        }) => Finished::Items(items),
         Some(Message::Response {
             response: Response::Effect(effect),
             ..
@@ -355,15 +394,16 @@ mod tests {
             root: example("hello-bash"),
         };
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "hello", "", BTreeMap::new());
+        runner.run(&installed, "hello", String::new(), BTreeMap::new());
 
         // Waits for the worker rather than for a fixed time: a sleep here
         // would pass or fail on how busy the machine is.
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let finished = loop {
-            if let Some((command, finished)) = runner.take() {
-                assert_eq!(command, "hello");
-                break finished;
+            if let Some(done) = runner.take() {
+                assert_eq!(done.command, "hello");
+                assert_eq!(done.ext, installed.manifest.id);
+                break done.result;
             }
             assert!(
                 std::time::Instant::now() < deadline,
@@ -373,9 +413,42 @@ mod tests {
         };
 
         match finished {
-            Finished::Items(titles) => assert_eq!(titles, ["Xin chào Việt Nam!"]),
+            Finished::Items(items) => {
+                let [item] = items.as_slice() else {
+                    panic!("expected one greeting")
+                };
+                assert_eq!(item.title, "Xin chào Việt Nam!");
+                assert_eq!(item.id, "greeting");
+                assert_eq!(item.primary_action().unwrap().id, "copy");
+            }
             Finished::Effect(effect) => panic!("expected items, got {effect:?}"),
             Finished::Failed(reason) => panic!("the extension failed: {reason}"),
+        }
+    }
+
+    #[test]
+    fn the_reference_results_action_returns_the_greeting_to_copy() {
+        let root = example("hello-bash");
+        let installed = Installed {
+            manifest: read_manifest(&root).unwrap(),
+            root,
+        };
+        let runner = Runner::start().unwrap();
+        runner.run_action(
+            &installed,
+            "hello",
+            "greeting".into(),
+            "copy".into(),
+            BTreeMap::new(),
+        );
+        match runner
+            .done
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .result
+        {
+            Finished::Effect(Effect::CopyText { text }) => assert_eq!(text, "Xin chào Việt Nam!"),
+            other => panic!("expected the action's copy-text effect, got {other:?}"),
         }
     }
 
@@ -433,12 +506,12 @@ mod tests {
             root: root.to_path_buf(),
         };
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "echo", "Xin chào", BTreeMap::new());
+        runner.run(&installed, "echo", "Xin chào".into(), BTreeMap::new());
 
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let finished = loop {
-            if let Some((_, finished)) = runner.take() {
-                break finished;
+            if let Some(done) = runner.take() {
+                break done.result;
             }
             assert!(
                 std::time::Instant::now() < deadline,
@@ -527,12 +600,12 @@ mod tests {
         );
 
         let runner = Runner::start().expect("the worker should start");
-        runner.run(&installed, "show", "", preferences);
+        runner.run(&installed, "show", String::new(), preferences);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let finished = loop {
-            if let Some((_, finished)) = runner.take() {
-                break finished;
+            if let Some(done) = runner.take() {
+                break done.result;
             }
             assert!(
                 std::time::Instant::now() < deadline,

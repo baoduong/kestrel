@@ -122,7 +122,7 @@ stories are built is a rewrite, not a refactor.
   and reads as a broken build. `scripts/install.sh` builds, signs, stops the running copy,
   replaces the bundle, re-registers it, launches it and checks it is actually running.
 
-- [ ] T149 **Found 2026-12-23 by audit; no task owned this.** Run an extension result's own action
+- [X] T149 **Found 2026-12-23 by audit; no task owned this.** Run an extension result's own action
   (spec US1 line 50: "that result's primary action runs"). The whole mechanism exists and nothing
   reaches it: `kestrel-ext` defines `Action { id, title, primary }`, `Item::primary_action()` picks
   which one, the protocol has `action.run` and `Session::action()` builds the request. The app
@@ -140,6 +140,10 @@ stories are built is a rewrite, not a refactor.
   - Audit note: `Store::clear_usage` also has no caller anywhere. Unlike the above it answers no
     requirement — no FR asks for ranking history to be reset — so it is a speculative helper to
     delete or to justify, not a gap to fill.
+  - **Done 2026-12-24.** Result rows keep their subtitles and their originating extension,
+    command, item and primary action. Return sends `action.run` in a fresh session on the same
+    worker; a row without an action stays on screen. The Bash reference action returns its
+    greeting as a `copy-text` effect.
 
 - [X] T148 **Found 2026-12-22 by audit; no task owned this.** Surface and run installed extension
   commands in the launcher (FR-045, FR-046, FR-047). US6 built the manifest, protocol, supervisor,

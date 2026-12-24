@@ -153,8 +153,8 @@ fn main() {
         // An extension answered. Collected whether or not the panel is
         // open: the worker does not stop because the owner looked away,
         // and the answer is held for the next summon rather than dropped.
-        if let Some((command, finished)) = runner.as_ref().and_then(extensions::Runner::take) {
-            surface.show_extension_result(&command, finished);
+        if let Some(done) = runner.as_ref().and_then(extensions::Runner::take) {
+            surface.show_extension_result(done);
         }
 
         // Applied only while hidden: the owner cannot see the corpus change
@@ -308,9 +308,12 @@ enum Hit {
     /// A section heading. Nothing happens on it; the arrow keys step over
     /// it and Return never lands here.
     Header,
-    /// A result an extension returned. Its own actions cannot run yet
-    /// (T149); what matters here is that it is not some other item's hit.
-    ExtensionItem,
+    ExtensionItem {
+        ext: String,
+        cmd: String,
+        item: String,
+        action: Option<String>,
+    },
 }
 
 /// The id the preferences entry carries in the corpus.
@@ -352,7 +355,17 @@ enum Activation {
     NeedsArgument(String),
     /// An extension command, which runs off the interaction path because
     /// nobody knows how long someone else's program takes.
-    RunExtension { ext: String, cmd: String },
+    RunExtension {
+        ext: String,
+        cmd: String,
+    },
+    RunExtensionAction {
+        ext: String,
+        cmd: String,
+        item: String,
+        action: String,
+    },
+    StayOpen,
     /// The preferences window, which is the only way to reach any setting.
     OpenPreferences,
     /// Switches the panel into file search (FR-013).
@@ -644,7 +657,7 @@ struct Surface {
     /// A result that arrived while the panel was closed, held for the next
     /// summon rather than dropped. Dropping it loses work already paid for
     /// — the request was made, the tokens were spent.
-    held: Option<(String, extensions::Finished)>,
+    held: Option<extensions::Completion>,
     /// Built the first time it is asked for: it needs the store, and most
     /// sessions never open it.
     preferences: Option<kestrel_ui::preferences::PreferencesWindow>,
@@ -720,8 +733,8 @@ impl Surface {
 
         // Work that outlived the last dismissal takes the panel back.
         match (self.held.take(), self.awaiting_extension.clone()) {
-            (Some((command, finished)), _) => {
-                self.render_extension_result(&command, &finished);
+            (Some(done), _) => {
+                self.render_extension_result(&done);
             }
             (None, Some(running)) => self.show_message(&format!("Running {running}…")),
             (None, None) => {}
@@ -839,40 +852,62 @@ impl Surface {
                     }
                 }
                 Command::ToggleFavorite => self.toggle_favorite(catalog, store),
-                Command::Activate => match self.activate(catalog, store) {
-                    Activation::Done => self.dismiss(),
-                    Activation::Confirm(pending) => {
-                        self.gate =
-                            Some((Confirmation::new(format!("{}?", pending.title())), pending));
-                        self.paint_gate();
-                    }
-                    Activation::NeedsArgument(id) => self.await_argument(&id, catalog),
-                    // The text comes before the run: an extension that
-                    // translates has nothing to translate otherwise.
-                    Activation::RunExtension { ext, cmd } => {
-                        // What the owner had selected is what they meant.
-                        // Asking them to retype it is the thing this flow
-                        // exists to avoid; the prompt is the fallback for
-                        // when there was no selection to read.
-                        match self.selection.clone() {
-                            Some(selected) => self.start_extension(
-                                catalog,
-                                runner,
-                                store.map(AsRef::as_ref),
-                                &ext,
-                                &cmd,
-                                &selected,
-                            ),
-                            None => self.await_extension_argument(catalog, &ext, &cmd),
-                        }
-                    }
-                    Activation::OpenPreferences => {
-                        self.open_preferences(store);
-                        self.dismiss();
-                    }
-                    Activation::EnterFileSearch => self.enter_file_search(),
-                },
+                Command::Activate => self.activate_selected(catalog, store, runner),
             }
+        }
+    }
+
+    fn activate_selected(
+        &mut self,
+        catalog: &Catalog,
+        store: Option<&Rc<Store>>,
+        runner: Option<&extensions::Runner>,
+    ) {
+        match self.activate(catalog, store) {
+            Activation::Done => self.dismiss(),
+            Activation::StayOpen => {}
+            Activation::Confirm(pending) => {
+                self.gate = Some((Confirmation::new(format!("{}?", pending.title())), pending));
+                self.paint_gate();
+            }
+            Activation::NeedsArgument(id) => self.await_argument(&id, catalog),
+            // The text comes before the run: an extension that
+            // translates has nothing to translate otherwise.
+            Activation::RunExtension { ext, cmd } => {
+                // What the owner had selected is what they meant.
+                // Asking them to retype it is the thing this flow
+                // exists to avoid; the prompt is the fallback for
+                // when there was no selection to read.
+                match self.selection.clone() {
+                    Some(selected) => self.start_extension(
+                        catalog,
+                        runner,
+                        store.map(AsRef::as_ref),
+                        &ext,
+                        &cmd,
+                        extensions::Invocation::Command(selected),
+                    ),
+                    None => self.await_extension_argument(catalog, &ext, &cmd),
+                }
+            }
+            Activation::RunExtensionAction {
+                ext,
+                cmd,
+                item,
+                action,
+            } => self.start_extension(
+                catalog,
+                runner,
+                store.map(AsRef::as_ref),
+                &ext,
+                &cmd,
+                extensions::Invocation::Action { item, action },
+            ),
+            Activation::OpenPreferences => {
+                self.open_preferences(store);
+                self.dismiss();
+            }
+            Activation::EnterFileSearch => self.enter_file_search(),
         }
     }
 
@@ -1024,7 +1059,7 @@ impl Surface {
         store: Option<&Store>,
         ext: &str,
         cmd: &str,
-        query: &str,
+        invocation: extensions::Invocation,
     ) {
         let Some(runner) = runner else {
             self.show_message("Extensions are not running in this session.");
@@ -1042,7 +1077,14 @@ impl Surface {
         // secret is read once rather than travelling as a key the worker
         // would have to look up.
         let preferences = extensions::resolve_preferences(installed, store);
-        runner.run(installed, cmd, query, preferences);
+        match invocation {
+            extensions::Invocation::Command(query) => {
+                runner.run(installed, cmd, query, preferences);
+            }
+            extensions::Invocation::Action { item, action } => {
+                runner.run_action(installed, cmd, item, action, preferences);
+            }
+        }
         self.awaiting_extension = Some(installed.manifest.name.clone());
         self.show_message(&format!("Running {}…", installed.manifest.name));
         // Nothing to open while it runs; Escape is the only key that means
@@ -1052,27 +1094,28 @@ impl Surface {
     }
 
     /// Puts a finished extension command on screen.
-    fn show_extension_result(&mut self, command: &str, finished: extensions::Finished) {
+    fn show_extension_result(&mut self, done: extensions::Completion) {
         if self.awaiting_extension.take().is_none() {
             return;
         }
         // Holding rather than dropping: the panel being closed says nothing
         // about whether the owner still wants the answer they asked for.
         if !self.open {
-            self.held = Some((command.to_owned(), finished));
+            self.held = Some(done);
             return;
         }
-        self.render_extension_result(command, &finished);
+        self.render_extension_result(&done);
     }
 
     /// Puts a finished command's result on screen.
-    fn render_extension_result(&mut self, command: &str, finished: &extensions::Finished) {
-        match finished {
-            extensions::Finished::Items(titles) if titles.is_empty() => {
+    fn render_extension_result(&mut self, done: &extensions::Completion) {
+        let command = &done.command;
+        match &done.result {
+            extensions::Finished::Items(items) if items.as_slice().is_empty() => {
                 self.show_message(&format!("{command} returned nothing"));
             }
-            extensions::Finished::Items(titles) => self.show_items(titles),
-            extensions::Finished::Effect(effect) => self.perform_effect(command, effect),
+            extensions::Finished::Items(items) => self.show_items(&done.ext, command, items),
+            extensions::Finished::Effect(effect) => self.perform_effect(&done.ext, command, effect),
             // FR-047 asks for an actionable error rather than silence; the
             // supervisor's own wording already names what went wrong.
             extensions::Finished::Failed(reason) => {
@@ -1081,29 +1124,22 @@ impl Surface {
         }
     }
 
-    /// Puts an extension's result titles on screen.
+    /// Puts an extension's results on screen.
     ///
     /// One hit per visible row. Without these the rows on screen and the
     /// hits behind them disagreed, and Return on the second result ran
     /// whatever had been second in the query that launched the command.
-    /// Running an item's own action needs the protocol's `action.run`,
-    /// which is T149.
-    fn show_items(&mut self, titles: &[String]) {
-        let rows: Vec<Row> = titles
+    fn show_items(&mut self, ext: &str, command: &str, items: &kestrel_ext::protocol::Items) {
+        let (rows, hits): (Vec<_>, Vec<_>) = items
+            .as_slice()
             .iter()
             .take(VISIBLE_ROWS)
-            .map(|title| Row {
-                emphasis: Emphasis::Normal,
-                title: title.clone(),
-                subtitle: None,
-                highlights: Vec::new(),
-                pinned: false,
-                symbol: None,
-                icon_path: None,
-            })
-            .collect();
-        self.shown = (0..rows.len()).map(|_| Hit::ExtensionItem).collect();
+            .map(|item| extension_item_row(ext, command, item))
+            .unzip();
+        self.shown = hits;
+        self.shown_ids.clear();
         self.list.set_rows(&rows);
+        self.update_footer(None);
     }
 
     /// Escape clears what was typed; a second Escape closes the panel.
@@ -1200,6 +1236,19 @@ impl Surface {
     /// label that has stopped describing anything — the owner reported it
     /// as text that got stuck, which is exactly what it was.
     fn update_footer(&mut self, store: Option<&Store>) {
+        if let Some(Hit::ExtensionItem { cmd, action, .. }) =
+            self.list.selected().and_then(|index| self.shown.get(index))
+        {
+            self.panel.set_footer(
+                cmd,
+                if action.is_some() {
+                    &[("↩", "Run"), ("Esc", "Dismiss")]
+                } else {
+                    &[("Esc", "Dismiss")]
+                },
+            );
+            return;
+        }
         if self.answer.is_some() {
             return;
         }
@@ -1291,7 +1340,7 @@ impl Surface {
     /// was typing, a page to open. Insertion happens before the panel
     /// closes, the same order snippet insertion uses, because the panel
     /// never took keyboard focus from the application underneath.
-    fn perform_effect(&mut self, command: &str, effect: &kestrel_ext::protocol::Effect) {
+    fn perform_effect(&mut self, ext: &str, command: &str, effect: &kestrel_ext::protocol::Effect) {
         use kestrel_ext::protocol::Effect;
 
         match effect {
@@ -1322,14 +1371,7 @@ impl Surface {
                 self.panel
                     .set_footer("Answer", &[("⌘V", "Replace the selection"), ("⌘C", "Copy")]);
             }
-            Effect::ShowItems { items } => {
-                let titles: Vec<String> = items
-                    .as_slice()
-                    .iter()
-                    .map(|item| item.title.clone())
-                    .collect();
-                self.show_items(&titles);
-            }
+            Effect::ShowItems { items } => self.show_items(ext, command, items),
         }
     }
 
@@ -1400,7 +1442,14 @@ impl Surface {
                 true
             }
             Awaiting::Extension { ext, cmd } => {
-                self.start_extension(catalog, runner, store, &ext, &cmd, &typed);
+                self.start_extension(
+                    catalog,
+                    runner,
+                    store,
+                    &ext,
+                    &cmd,
+                    extensions::Invocation::Command(typed),
+                );
                 // The panel stays open: the extension is running and its
                 // answer has nowhere else to appear.
                 false
@@ -1556,10 +1605,21 @@ impl Surface {
                 };
             }
             Hit::Application(ItemId::App(bundle_id)) => bundle_id,
-            // A heading is not a thing to run. An extension's result has no
-            // action yet (T149), and an application hit carrying no bundle
-            // id has nothing to launch.
-            Hit::Header | Hit::ExtensionItem | Hit::Application(_) => {
+            Hit::ExtensionItem {
+                ext,
+                cmd,
+                item,
+                action: Some(action),
+            } => {
+                return Activation::RunExtensionAction {
+                    ext: ext.clone(),
+                    cmd: cmd.clone(),
+                    item: item.clone(),
+                    action: action.clone(),
+                };
+            }
+            Hit::ExtensionItem { action: None, .. } => return Activation::StayOpen,
+            Hit::Header | Hit::Application(_) => {
                 return Activation::Done;
             }
         };
@@ -1587,6 +1647,25 @@ impl Surface {
 
         Activation::Done
     }
+}
+
+fn extension_item_row(ext: &str, cmd: &str, item: &kestrel_ext::protocol::Item) -> (Row, Hit) {
+    let row = Row {
+        emphasis: Emphasis::Normal,
+        title: item.title.clone(),
+        subtitle: item.subtitle.clone(),
+        highlights: Vec::new(),
+        pinned: false,
+        symbol: None,
+        icon_path: None,
+    };
+    let hit = Hit::ExtensionItem {
+        ext: ext.to_owned(),
+        cmd: cmd.to_owned(),
+        item: item.id.clone(),
+        action: item.primary_action().map(|action| action.id.clone()),
+    };
+    (row, hit)
 }
 
 /// The name a file shows, falling back to the whole path when it has none.
@@ -2755,6 +2834,25 @@ mod tests {
             extensions,
             rules: Exclusions::default(),
         }
+    }
+
+    #[test]
+    fn extension_rows_keep_their_subtitle_and_only_offer_their_own_action() {
+        let items: kestrel_ext::protocol::Items = serde_json::from_str(r#"[
+            {"id":"note","title":"Greeting","subtitle":"Read only"},
+            {"id":"message","title":"Greeting","actions":[{"id":"open","title":"Open"},{"id":"copy","title":"Copy","primary":true}]}
+        ]"#).unwrap();
+        let [note, message] = items.as_slice() else {
+            panic!("expected two items")
+        };
+        let (row, hit) = extension_item_row("dev.test", "hello", note);
+        assert_eq!(row.title, "Greeting");
+        assert_eq!(row.subtitle.as_deref(), Some("Read only"));
+        assert!(matches!(hit, Hit::ExtensionItem { action: None, .. }));
+        let (_, hit) = extension_item_row("dev.test", "hello", message);
+        assert!(
+            matches!(hit, Hit::ExtensionItem {ext, cmd, item, action: Some(action)} if (ext.as_str(), cmd.as_str(), item.as_str(), action.as_str()) == ("dev.test", "hello", "message", "copy"))
+        );
     }
 
     #[test]
