@@ -1045,6 +1045,10 @@ impl Surface {
         runner.run(installed, cmd, query, preferences);
         self.awaiting_extension = Some(installed.manifest.name.clone());
         self.show_message(&format!("Running {}…", installed.manifest.name));
+        // Nothing to open while it runs; Escape is the only key that means
+        // anything, so it is the only one named.
+        self.panel
+            .set_footer(&installed.manifest.name, &[("Esc", "Dismiss")]);
     }
 
     /// Puts a finished extension command on screen.
@@ -1448,11 +1452,23 @@ impl Surface {
         // and made a working command look broken: Return still ran it with
         // exactly what had been typed, and the panel said otherwise.
         if self.awaiting.is_some() {
+            // Its own footer: the one left by the state before it names
+            // keys that do nothing here, which is worse than naming none.
+            let context = self.context_label();
+            self.panel
+                .set_footer(&context, &[("↩", "Run"), ("Esc", "Cancel")]);
             return;
         }
 
         if self.files.is_some() {
             self.refresh_files();
+            let context = self.context_label();
+            let keys: &[(&str, &str)] = if self.list.selected().is_some() {
+                &[("↩", "Open"), ("Esc", "Close")]
+            } else {
+                &[("Esc", "Close")]
+            };
+            self.panel.set_footer(&context, keys);
             return;
         }
 
