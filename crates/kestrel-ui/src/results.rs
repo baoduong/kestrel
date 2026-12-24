@@ -37,7 +37,24 @@ const PIN_SIZE: f64 = 11.0;
 /// Where a 28 pt label sits inside a 38 pt row so its text centres on the
 /// same line as the 24 pt icon. It was 8 for titles and 10 for subtitles,
 /// which put the words three points above the icon in every row.
-const TEXT_INSET: f64 = 5.0;
+/// One line of text at `size`, measured from the font rather than guessed.
+///
+/// `size + 4` was close enough at 13 and 17 pt that icons lined up, and
+/// wrong at 28 pt, where it was shorter than the glyphs and pressed the
+/// answer against the bottom of its own highlight.
+fn line_height(size: f64) -> f64 {
+    let font = NSFont::systemFontOfSize(size);
+    let ascender = font.ascender();
+    let descender = font.descender();
+    // `descender` is negative, so this is the full ink box of one line.
+    (ascender - descender).ceil()
+}
+
+/// Where a label of that size sits so its line centres on the row, level
+/// with the 24 pt icon.
+fn text_inset(size: f64) -> f64 {
+    (ROW_HEIGHT - line_height(size)) / 2.0
+}
 /// The subtitle's own width; its right edge sits on the row's right margin.
 const SUBTITLE_WIDTH: f64 = 240.0;
 /// What the title gets: everything from the icon gutter to 12 pt short of
@@ -100,6 +117,10 @@ pub struct ResultList {
     subtitles: Vec<Retained<NSTextField>>,
     selected: usize,
     shown: usize,
+    /// How many row slots are actually drawn into, which is not the same as
+    /// `shown`: a message occupies a row and selects none. Sizing the panel
+    /// from `shown` collapsed the empty state onto its own footer.
+    occupied: usize,
 }
 
 impl ResultList {
@@ -157,12 +178,15 @@ impl ResultList {
             let title = label(
                 mtm,
                 TITLE_WIDTH,
-                y + TEXT_INSET,
+                y + text_inset(TITLE_FONT_SIZE),
                 TITLE_FONT_SIZE,
                 true,
                 NSLineBreakMode::ByTruncatingTail,
             );
-            title.setFrameOrigin(NSPoint::new(PADDING + ICON_SIZE + 12.0, y + TEXT_INSET));
+            title.setFrameOrigin(NSPoint::new(
+                PADDING + ICON_SIZE + 12.0,
+                y + text_inset(TITLE_FONT_SIZE),
+            ));
             // Full contrast on every title. Dimming the unselected ones made
             // seven results out of eight read as disabled, and the selection
             // already has a fill of its own to say which is which.
@@ -173,7 +197,7 @@ impl ResultList {
             let subtitle = label(
                 mtm,
                 SUBTITLE_WIDTH,
-                y + TEXT_INSET,
+                y + text_inset(SUBTITLE_FONT_SIZE),
                 SUBTITLE_FONT_SIZE,
                 false,
                 NSLineBreakMode::ByTruncatingMiddle,
@@ -184,7 +208,7 @@ impl ResultList {
             // with a 12 pt gap guaranteed before the title's right edge.
             subtitle.setFrameOrigin(NSPoint::new(
                 width - PADDING - SUBTITLE_WIDTH,
-                y + TEXT_INSET,
+                y + text_inset(SUBTITLE_FONT_SIZE),
             ));
 
             container.addSubview(&icon);
@@ -217,6 +241,7 @@ impl ResultList {
             subtitles,
             selected: 0,
             shown: 0,
+            occupied: 0,
         }
     }
 
@@ -227,6 +252,7 @@ impl ResultList {
 
     pub fn set_rows(&mut self, rows: &[Row]) {
         self.shown = rows.len().min(VISIBLE_ROWS);
+        self.occupied = self.shown;
         self.rule.setHidden(self.shown == 0);
         self.indent_titles(true);
         for index in 0..VISIBLE_ROWS {
@@ -244,27 +270,48 @@ impl ResultList {
                 let (font, colour) = style_for(row.emphasis);
                 self.titles[index].setFont(Some(&font));
                 self.titles[index].setTextColor(Some(&colour));
+                // The frame follows the font. Setting one without the other
+                // is what put the answer on the floor of its own row.
+                let size = font_size_for(row.emphasis);
+                let row_y = self.container.frame().size.height
+                    - f64::from(u32::try_from(index + 1).unwrap_or(0)) * ROW_HEIGHT;
+                let frame = self.titles[index].frame();
+                self.titles[index].setFrame(NSRect::new(
+                    NSPoint::new(frame.origin.x, row_y + text_inset(size)),
+                    NSSize::new(frame.size.width, line_height(size)),
+                ));
 
                 if row.emphasis == Emphasis::Normal {
                     // Only an ordinary result has matched characters to
                     // mark; every other kind is text the caller wrote.
                     let attributed = highlighted(&row.title, &row.highlights);
                     self.titles[index].setAttributedStringValue(&attributed);
-                    self.icons[index].setImage(
-                        icon_for(row.icon_path.as_deref())
-                            .or_else(|| symbol_for(row.symbol.as_deref()))
-                            .as_deref(),
-                    );
                 } else {
                     self.titles[index].setStringValue(&NSString::from_str(&row.title));
-                    self.icons[index].setImage(None);
                 }
+
+                // A heading, a question and an answer are text, not things
+                // with a picture. Everything else shows whatever it has.
+                let wants_icon = !matches!(
+                    row.emphasis,
+                    Emphasis::Heading | Emphasis::Question | Emphasis::Answer
+                );
+                let image = wants_icon
+                    .then(|| {
+                        icon_for(row.icon_path.as_deref())
+                            .or_else(|| symbol_for(row.symbol.as_deref()))
+                    })
+                    .flatten();
+                self.icons[index].setImage(image.as_deref());
                 // A heading labels the group, so it starts where the panel
                 // starts. Only a result's title belongs past the icon.
-                let title_x = if row.emphasis == Emphasis::Heading {
-                    PADDING
-                } else {
+                // Indent for an icon that is actually there. Keying this
+                // off the row's kind instead left Cancel — an ordinary row
+                // with nothing to show — sitting in a gutter of its own.
+                let title_x = if image.is_some() {
                     PADDING + ICON_SIZE + 12.0
+                } else {
+                    PADDING
                 };
                 let title_y = self.titles[index].frame().origin.y;
                 self.titles[index].setFrameOrigin(NSPoint::new(title_x, title_y));
@@ -274,14 +321,41 @@ impl ResultList {
                 self.subtitles[index].setStringValue(&NSString::from_str(""));
                 self.titles[index].setStringValue(&NSString::from_str(""));
                 self.icons[index].setImage(None);
+                // Cleared with the rest: a pin from a longer list stayed on
+                // screen and floated over whatever came next.
+                self.pins[index].setHidden(true);
             }
         }
         self.paint_selection();
     }
 
+    /// Puts every title back to ordinary body geometry and colour.
+    ///
+    /// `set_rows` leaves a row styled for whatever it last held, and the
+    /// message states write text without restoring any of it — so a plain
+    /// "No matches" shown after a calculation inherited the answer's 28 pt
+    /// font and the frame that went with it.
+    fn reset_titles(&self) {
+        let height = self.container.frame().size.height;
+        for (index, title) in self.titles.iter().enumerate() {
+            let (font, colour) = style_for(Emphasis::Normal);
+            title.setFont(Some(&font));
+            title.setTextColor(Some(&colour));
+            let row_y = height - f64::from(u32::try_from(index + 1).unwrap_or(0)) * ROW_HEIGHT;
+            let frame = title.frame();
+            title.setFrame(NSRect::new(
+                NSPoint::new(frame.origin.x, row_y + text_inset(TITLE_FONT_SIZE)),
+                NSSize::new(frame.size.width, line_height(TITLE_FONT_SIZE)),
+            ));
+        }
+    }
+
     /// Shows a message in place of results, for the empty state.
     pub fn set_message(&mut self, message: &str) {
         self.shown = 0;
+        self.reset_titles();
+        // Selects nothing, but occupies the row it is drawn into.
+        self.occupied = 1;
         self.selected = 0;
         self.indent_titles(false);
         for index in 0..VISIBLE_ROWS {
@@ -309,6 +383,7 @@ impl ResultList {
         const CHARS_PER_ROW: usize = 76;
 
         self.shown = 0;
+        self.reset_titles();
         self.selected = 0;
         self.indent_titles(false);
         for title in &self.titles {
@@ -320,6 +395,9 @@ impl ResultList {
         }
 
         let lines = wrap(answer, CHARS_PER_ROW);
+        // One row per wrapped line, so the panel is as tall as the answer
+        // rather than collapsing onto its own footer.
+        self.occupied = lines.len().clamp(1, VISIBLE_ROWS);
         for index in 0..VISIBLE_ROWS {
             self.icons[index].setImage(None);
             self.subtitles[index].setStringValue(&NSString::from_str(""));
@@ -346,6 +424,8 @@ impl ResultList {
     /// sentence that says where to go and what to turn on.
     pub fn set_two_line_message(&mut self, headline: &str, remedy: &str) {
         self.shown = 0;
+        self.reset_titles();
+        self.occupied = 1;
         self.selected = 0;
         self.indent_titles(false);
         for index in 0..VISIBLE_ROWS {
@@ -403,7 +483,7 @@ impl ResultList {
             clippy::cast_precision_loss,
             reason = "at most VISIBLE_ROWS, which is 8"
         )]
-        let rows = self.shown.min(VISIBLE_ROWS) as f64;
+        let rows = self.occupied.min(VISIBLE_ROWS) as f64;
         rows * ROW_HEIGHT
     }
 
@@ -525,6 +605,19 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// The font and colour one kind of row is drawn in.
+/// The size `style_for` draws this kind of row at.
+///
+/// A label's frame is built for one size and its font set to another, so
+/// the two have to be derived from the same place: a 28 pt answer left in a
+/// 17 pt frame overflowed and was pressed against the bottom of its row.
+const fn font_size_for(emphasis: Emphasis) -> f64 {
+    match emphasis {
+        Emphasis::Heading => HEADER_FONT_SIZE,
+        Emphasis::Answer => ANSWER_FONT_SIZE,
+        Emphasis::Normal | Emphasis::Question | Emphasis::Danger => TITLE_FONT_SIZE,
+    }
+}
+
 fn style_for(emphasis: Emphasis) -> (Retained<NSFont>, Retained<NSColor>) {
     match emphasis {
         Emphasis::Normal => (
@@ -633,7 +726,10 @@ fn label(
     truncation: NSLineBreakMode,
 ) -> Retained<NSTextField> {
     let x = if leading { PADDING } else { 0.0 };
-    let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, ROW_HEIGHT - 10.0));
+    // One line tall, so centring the field centres the glyphs. A field
+    // taller than its text draws that text at the top of itself, which put
+    // every title above its own icon no matter where the frame was placed.
+    let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, line_height(size)));
     let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), frame);
 
     field.setBezeled(false);

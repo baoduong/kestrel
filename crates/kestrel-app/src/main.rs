@@ -1129,9 +1129,13 @@ impl Surface {
         self.list
             .view()
             .setFrameOrigin(NSPoint::new(0.0, bottom + content - MAX_ROWS_HEIGHT));
+        // Centred in the query band rather than sitting on its floor, so
+        // the text lands in the middle of the space reserved for it.
+        let band = kestrel_ui::panel::QUERY_HEIGHT;
+        let inset = (band - self.field.view().frame().size.height) / 2.0;
         self.field.view().setFrameOrigin(NSPoint::new(
             18.0,
-            bottom + content + kestrel_ui::panel::GAP,
+            bottom + content + kestrel_ui::panel::GAP + inset,
         ));
     }
 

@@ -102,6 +102,9 @@ define_class!(
     }
 );
 
+/// One line of the 28 pt query font, with room for descenders.
+pub const QUERY_LINE: f64 = 34.0;
+
 pub struct QueryField {
     field: Retained<NSTextField>,
     #[expect(
@@ -115,7 +118,10 @@ pub struct QueryField {
 impl QueryField {
     #[must_use]
     pub fn new(mtm: MainThreadMarker, width: f64) -> Self {
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, 52.0));
+        // One line tall, like the result labels and for the same reason: a
+        // field taller than its text draws that text against its own top
+        // edge, which left the caret touching the panel's top border.
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, QUERY_LINE));
         let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), frame);
 
         {
@@ -125,6 +131,10 @@ impl QueryField {
             field.setFont(Some(&NSFont::systemFontOfSize(28.0)));
             field.setTextColor(Some(&NSColor::labelColor()));
             field.setPlaceholderString(Some(&NSString::from_str("Search")));
+            // Sized to what the font actually needs rather than a guess, so
+            // centring the field centres the glyphs.
+            let fitted = field.sizeThatFits(NSSize::new(width, QUERY_LINE));
+            field.setFrameSize(NSSize::new(width, fitted.height));
         }
 
         let shared = std::rc::Rc::new(Shared::default());
