@@ -60,7 +60,6 @@ impl SnippetsTabController {
 pub struct SnippetsToggleSection {
     pub view: Retained<NSView>,
     pub checkbox: Retained<NSButton>,
-    pub apply_button: Retained<NSButton>,
     #[expect(
         dead_code,
         reason = "AppKit's target/action properties are weak; this keeps the controller alive"
@@ -88,16 +87,6 @@ impl SnippetsToggleSection {
         });
         y += widgets::ROW_HEIGHT + ROW_GAP;
 
-        let apply_button = widgets::push_button(
-            mtm,
-            NSRect::new(
-                NSPoint::new(0.0, y),
-                NSSize::new(100.0, widgets::ROW_HEIGHT),
-            ),
-            "Apply",
-        );
-        y += widgets::ROW_HEIGHT + ROW_GAP;
-
         let status = widgets::label(
             mtm,
             NSRect::new(NSPoint::new(0.0, y), NSSize::new(width, 14.0)),
@@ -121,7 +110,6 @@ impl SnippetsToggleSection {
         container.addSubview(&title);
         container.addSubview(&status);
         container.addSubview(&checkbox);
-        container.addSubview(&apply_button);
 
         let controller = SnippetsTabController::alloc(mtm).set_ivars(ControllerState {
             store,
@@ -137,14 +125,14 @@ impl SnippetsToggleSection {
         // field of the same `SnippetsToggleSection`.
         unsafe {
             let target: &AnyObject = &controller;
-            apply_button.setTarget(Some(target));
-            apply_button.setAction(Some(sel!(applyExpansionToggle:)));
+            // Commits as it is switched, the way a macOS setting does.
+            checkbox.setTarget(Some(target));
+            checkbox.setAction(Some(sel!(applyExpansionToggle:)));
         }
 
         Self {
             view: container,
             checkbox,
-            apply_button,
             controller,
         }
     }

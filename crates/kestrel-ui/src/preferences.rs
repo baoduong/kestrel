@@ -178,7 +178,6 @@ fn build_snippets_tab(
     );
     chain_key_views(&[
         &snippets_toggle.checkbox,
-        &snippets_toggle.apply_button,
         &expansion_exclusions.entry_field,
         &expansion_exclusions.add_button,
         &expansion_exclusions.remove_button,
@@ -263,7 +262,6 @@ impl PreferencesWindow {
             &general.appearance_popup,
             &general.result_limit_popup,
             &general.login_checkbox,
-            &general.apply_button,
         ]);
 
         let hotkeys = HotkeyEditorSection::new(mtm, Rc::clone(&store), content_width);

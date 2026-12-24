@@ -141,7 +141,6 @@ pub struct GeneralSection {
     pub appearance_popup: Retained<NSPopUpButton>,
     pub result_limit_popup: Retained<NSPopUpButton>,
     pub login_checkbox: Retained<NSButton>,
-    pub apply_button: Retained<NSButton>,
     #[expect(
         dead_code,
         reason = "AppKit's target/action properties are weak; this keeps the controller alive"
@@ -189,16 +188,6 @@ impl GeneralSection {
         let login_checkbox = login_box(mtm, y, width);
         y += widgets::ROW_HEIGHT + ROW_GAP;
 
-        let apply_button = widgets::push_button(
-            mtm,
-            NSRect::new(
-                NSPoint::new(0.0, y),
-                NSSize::new(100.0, widgets::ROW_HEIGHT),
-            ),
-            "Apply",
-        );
-        y += widgets::ROW_HEIGHT + ROW_GAP;
-
         let status = widgets::label(
             mtm,
             NSRect::new(NSPoint::new(0.0, y), NSSize::new(width, 14.0)),
@@ -222,7 +211,6 @@ impl GeneralSection {
         for view in [&*appearance_title, &*status] {
             container.addSubview(view);
         }
-        container.addSubview(&apply_button);
         container.addSubview(&login_checkbox);
         container.addSubview(&result_limit_popup);
         container.addSubview(&appearance_popup);
@@ -243,8 +231,16 @@ impl GeneralSection {
         // the same `GeneralSection`.
         unsafe {
             let target: &AnyObject = &controller;
-            apply_button.setTarget(Some(target));
-            apply_button.setAction(Some(sel!(applyGeneral:)));
+            // Every control commits on change. macOS settings take effect
+            // as you set them; an Apply button is a Windows dialog idea,
+            // and it also lets the panel disagree with the database for as
+            // long as the owner leaves the window open.
+            appearance_popup.setTarget(Some(target));
+            appearance_popup.setAction(Some(sel!(applyGeneral:)));
+            result_limit_popup.setTarget(Some(target));
+            result_limit_popup.setAction(Some(sel!(applyGeneral:)));
+            login_checkbox.setTarget(Some(target));
+            login_checkbox.setAction(Some(sel!(applyGeneral:)));
         }
 
         Self {
@@ -252,7 +248,6 @@ impl GeneralSection {
             appearance_popup,
             result_limit_popup,
             login_checkbox,
-            apply_button,
             controller,
         }
     }
