@@ -122,6 +122,24 @@ stories are built is a rewrite, not a refactor.
   and reads as a broken build. `scripts/install.sh` builds, signs, stops the running copy,
   replaces the bundle, re-registers it, launches it and checks it is actually running.
 
+- [X] T158 **Found 2026-12-24 by building an extension that writes; no task owned this.** Give
+  each extension the data directory the protocol contract promises it. `extension-protocol.md`
+  says `data_dir` "is yours to use freely. Kestrel creates it and deletes it on uninstall", and
+  shows a path of its own per extension. `extensions.rs` passed `job.extension.root` — the folder
+  the extension was installed from.
+  - **Why nothing caught it.** Every extension until now was stateless: `hello-bash`,
+    `hello-python`, `hello-rust` and `openrouter` return an answer and write nothing, so the wrong
+    directory was never written to. The notes extension is the first that stores anything, and it
+    put its notes inside its own source folder.
+  - **Both halves were wrong, in opposite directions.** `Store::uninstall_extension` already
+    deleted `extension_data_root/<id>` — a directory nothing ever wrote to — so FR-051's "cached
+    data" survived every uninstall, while real data sat in a folder uninstall never looks at and a
+    fresh clone would not carry.
+  - `Store` held `extension_data_root` privately with no way to ask it for one extension's
+    directory, which is why the launcher had nothing better to pass. `extension_data_dir` creates
+    it on demand; `Installed` carries it; `load` refuses an extension it cannot make one for,
+    rather than quietly handing back the install folder again.
+
 - [X] T156 **Found 2026-12-24 by audit; no task owned this.** Open the selected result's action
   menu with Cmd-K (FR-006). Return already ran the primary action, but there was no way to
   discover the other shortcuts or run an extension item's other declared actions.

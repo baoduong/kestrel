@@ -39,6 +39,13 @@ const FALLBACK_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct Installed {
     pub manifest: Manifest,
     pub root: PathBuf,
+    /// Where this extension may write, which is not where it was installed.
+    ///
+    /// The contract promises a directory Kestrel creates and deletes on
+    /// uninstall. The launcher used to pass `root`, so the first extension
+    /// that actually wrote something put it inside its own source folder,
+    /// where uninstall never looks.
+    pub data_dir: PathBuf,
 }
 
 impl Installed {
@@ -83,7 +90,19 @@ pub fn load(store: Option<&Store>) -> Vec<Installed> {
         .filter_map(|row| {
             let root = PathBuf::from(&row.install_path);
             match read_manifest(&root) {
-                Ok(manifest) => Some(Installed { manifest, root }),
+                Ok(manifest) => match store.extension_data_dir(&row.id) {
+                    Ok(data_dir) => Some(Installed {
+                        manifest,
+                        root,
+                        data_dir,
+                    }),
+                    Err(reason) => {
+                        // With nowhere of its own to write, an extension
+                        // would write into its install folder instead.
+                        eprintln!("kestrel: ignoring extension {}: {reason}", row.id);
+                        None
+                    }
+                },
                 Err(reason) => {
                     eprintln!("kestrel: ignoring extension {}: {reason}", row.id);
                     None
@@ -308,7 +327,7 @@ async fn run(supervisor: &Supervisor, job: &Job) -> Finished {
     };
     let extension = Extension {
         id: manifest.id.clone(),
-        data_dir: job.extension.root.clone(),
+        data_dir: job.extension.data_dir.clone(),
     };
 
     let hello = match process
@@ -366,6 +385,14 @@ async fn run(supervisor: &Supervisor, job: &Job) -> Finished {
 
 #[cfg(test)]
 mod tests {
+    /// A directory a fixture may write to, so no test ever writes into the
+    /// example extension it is driving.
+    fn scratch_data_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join("kestrel-test-extension-data");
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        dir
+    }
+
     use super::*;
 
     fn example(name: &str) -> PathBuf {
@@ -392,6 +419,7 @@ mod tests {
         let installed = Installed {
             manifest: read_manifest(&example("hello-bash")).unwrap(),
             root: example("hello-bash"),
+            data_dir: scratch_data_dir(),
         };
         let runner = Runner::start().expect("the worker should start");
         runner.run(&installed, "hello", String::new(), BTreeMap::new());
@@ -432,6 +460,7 @@ mod tests {
         let installed = Installed {
             manifest: read_manifest(&root).unwrap(),
             root,
+            data_dir: scratch_data_dir(),
         };
         let runner = Runner::start().unwrap();
         runner.run_action(
@@ -504,6 +533,7 @@ mod tests {
         let installed = Installed {
             manifest: read_manifest(root).expect("the manifest should parse"),
             root: root.to_path_buf(),
+            data_dir: scratch_data_dir(),
         };
         let runner = Runner::start().expect("the worker should start");
         runner.run(&installed, "echo", "Xin chào".into(), BTreeMap::new());
@@ -590,6 +620,7 @@ mod tests {
         let installed = Installed {
             manifest: read_manifest(root).expect("the manifest should parse"),
             root: root.to_path_buf(),
+            data_dir: scratch_data_dir(),
         };
         // No store, so the declared default is what should travel.
         let preferences = resolve_preferences(&installed, None);
@@ -638,6 +669,7 @@ mod tests {
         let installed = Installed {
             manifest,
             root: example("hello-bash"),
+            data_dir: scratch_data_dir(),
         };
         assert_eq!(
             installed.timeout("hello"),
@@ -650,6 +682,7 @@ mod tests {
         let installed = Installed {
             manifest: read_manifest(&example("hello-bash")).unwrap(),
             root: example("hello-bash"),
+            data_dir: scratch_data_dir(),
         };
         assert_eq!(installed.timeout("no-such-command"), FALLBACK_TIMEOUT);
     }

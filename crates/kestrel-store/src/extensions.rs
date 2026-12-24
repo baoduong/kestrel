@@ -2,7 +2,7 @@
 //! manifest, while `enabled` and `last_error` belong to the local installation.
 //! `ExtensionPreference.value` is always NULL for a Keychain declaration.
 
-use std::{collections::BTreeMap, fs, io};
+use std::{collections::BTreeMap, fs, io, path::PathBuf};
 
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -232,6 +232,29 @@ impl Store {
             return Err(StoreError::ExtensionNotFound(id.into()));
         }
         Ok(())
+    }
+
+    /// The directory an extension may write to, created on demand.
+    ///
+    /// `uninstall_extension` deletes exactly this path, so it is the only
+    /// place an extension's data can live and still be removed with it
+    /// (FR-051). Until this existed nothing could ask for it, so the
+    /// launcher handed every extension its own install folder as the data
+    /// directory the contract promised: notes, caches and state were
+    /// written into the owner's copy of the extension's source, where
+    /// uninstall never looked.
+    ///
+    /// # Errors
+    /// Returns an error for a store with no path of its own, and any error
+    /// from creating the directory.
+    pub fn extension_data_dir(&self, id: &str) -> Result<PathBuf, StoreError> {
+        let root = self
+            .extension_data_root
+            .as_ref()
+            .ok_or(StoreError::TemporaryExtensionStore)?;
+        let dir = root.join(id);
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 
     /// # Errors

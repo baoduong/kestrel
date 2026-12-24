@@ -2659,6 +2659,8 @@ mod tests {
         extensions::Installed {
             manifest: extensions::read_manifest(&root).expect("reference manifest"),
             root,
+            // A fixture must never write into the example it is driving.
+            data_dir: std::env::temp_dir().join("kestrel-test-extension-data"),
         }
     }
 
