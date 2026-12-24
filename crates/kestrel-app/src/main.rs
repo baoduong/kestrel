@@ -454,13 +454,18 @@ fn items(
 
     // FR-045: an extension's commands sit alongside the built-in ones,
     // attributed to the extension that brought them.
-    let extension_commands =
-        extensions.iter().flat_map(|extension| {
-            let id = extension.manifest.id.clone();
-            extension.manifest.commands.iter().map(move |command| {
-                SearchableItem::extension_command(&id, &command.id, &command.title)
-            })
-        });
+    let extension_commands = extensions.iter().flat_map(|extension| {
+        let id = extension.manifest.id.clone();
+        extension.manifest.commands.iter().map(move |command| {
+            SearchableItem::extension_command(
+                &id,
+                &command.id,
+                &command.title,
+                command.subtitle.clone(),
+                command.keywords.clone(),
+            )
+        })
+    });
 
     apps.chain(snippets)
         .chain(commands)

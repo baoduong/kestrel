@@ -122,6 +122,20 @@ stories are built is a rewrite, not a refactor.
   and reads as a broken build. `scripts/install.sh` builds, signs, stops the running copy,
   replaces the bundle, re-registers it, launches it and checks it is actually running.
 
+- [X] T159 **Found 2026-12-24 by searching for an extension's own keyword; no task owned this.**
+  Carry a command's declared `subtitle` and `keywords` from its manifest into the corpus.
+  `SearchableItem::extension_command` built every extension command with `subtitle: None` and
+  `keywords: Vec::new()`, both hardcoded.
+  - **The whole chain existed except its last step.** `extension-manifest.md` documents both
+    fields, calls keywords "additional match text", `kestrel-ext`'s parser reads and validates
+    them, and `Manifest::Command` carries them. They were dropped at the one boundary that
+    matters, so an extension could declare any keyword it liked and be findable by none.
+  - Found by typing `ghi`, a keyword the notes extension declares, and getting `Toggle Hidden
+    Files` instead. With the fields carried through, the same query returns `New Note` first and
+    `Search Notes` second, which matches on its `ghi chú` keyword.
+  - Locked by `an_extension_commands_declared_keywords_are_what_find_it` in `kestrel-core`, which
+    searches a corpus of one command by each of its declared keywords.
+
 - [X] T158 **Found 2026-12-24 by building an extension that writes; no task owned this.** Give
   each extension the data directory the protocol contract promises it. `extension-protocol.md`
   says `data_dir` "is yours to use freely. Kestrel creates it and deletes it on uninstall", and

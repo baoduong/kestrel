@@ -49,15 +49,28 @@ pub struct SearchableItem {
 
 impl SearchableItem {
     #[must_use]
-    pub fn extension_command(ext: &str, cmd: &str, title: &str) -> Self {
+    /// A command an extension declared.
+    ///
+    /// `subtitle` and `keywords` come from the manifest, which has always
+    /// carried them: the contract calls keywords "additional match text"
+    /// and the parser validates them. This threw both away, so an
+    /// extension could declare every keyword it liked and none of them
+    /// ever matched anything.
+    pub fn extension_command(
+        ext: &str,
+        cmd: &str,
+        title: &str,
+        subtitle: Option<String>,
+        keywords: Vec<String>,
+    ) -> Self {
         Self {
             id: ItemId::Extension {
                 ext: ext.to_owned(),
                 cmd: cmd.to_owned(),
             },
             title: title.to_owned(),
-            subtitle: None,
-            keywords: Vec::new(),
+            subtitle,
+            keywords,
             icon: IconRef::SystemSymbol("puzzlepiece.extension".into()),
             source: ItemSource::Extension(ext.to_owned()),
             actions: vec![Action::Run],
@@ -155,8 +168,45 @@ mod tests {
     use crate::{matcher::Matcher, ranking::UsageHistory};
 
     #[test]
+    fn an_extension_commands_declared_keywords_are_what_find_it() {
+        // The manifest has always carried keywords and a subtitle, the
+        // contract calls keywords "additional match text", and the parser
+        // validates them. This constructor dropped both on the floor, so a
+        // command could declare every keyword it liked and be findable by
+        // none of them — which is how a note command declaring "ghi" lost
+        // to "Toggle Hidden Files".
+        let corpus = Corpus::try_from(vec![SearchableItem::extension_command(
+            "dev.example.notes",
+            "new-note",
+            "New Note",
+            Some("Write what you type".to_owned()),
+            vec!["ghi".to_owned(), "jot".to_owned()],
+        )])
+        .unwrap();
+
+        for query in ["ghi", "jot"] {
+            let hits = Matcher::default().search(&corpus, query, &UsageHistory::new(), 0, None);
+            assert_eq!(
+                hits.len(),
+                1,
+                "a declared keyword must find the command that declared it: {query}"
+            );
+        }
+        assert_eq!(
+            corpus.items()[0].subtitle.as_deref(),
+            Some("Write what you type")
+        );
+    }
+
+    #[test]
     fn an_extension_command_identifies_its_owner_and_runs_on_return() {
-        let item = SearchableItem::extension_command("vn.example.weather", "forecast", "Dự báo");
+        let item = SearchableItem::extension_command(
+            "vn.example.weather",
+            "forecast",
+            "Dự báo",
+            None,
+            Vec::new(),
+        );
 
         assert_eq!(
             item.source,
@@ -171,7 +221,9 @@ mod tests {
         let title = "Dự báo thời tiết";
         let corpus = Corpus::try_from(
             owners
-                .map(|ext| SearchableItem::extension_command(ext, "forecast", title))
+                .map(|ext| {
+                    SearchableItem::extension_command(ext, "forecast", title, None, Vec::new())
+                })
                 .to_vec(),
         )
         .unwrap();
