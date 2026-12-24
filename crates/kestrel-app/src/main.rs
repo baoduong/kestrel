@@ -982,6 +982,7 @@ impl Surface {
                 highlights: Vec::new(),
                 // iconForFile answers for any path, not just bundles, so a
                 // document shows its own icon for the cost of passing it.
+                pinned: false,
                 symbol: None,
                 icon_path: Some(path.to_string_lossy().into_owned()),
             })
@@ -1092,6 +1093,7 @@ impl Surface {
                 title: title.clone(),
                 subtitle: None,
                 highlights: Vec::new(),
+                pinned: false,
                 symbol: None,
                 icon_path: None,
             })
@@ -1363,6 +1365,7 @@ impl Surface {
             title: link.name.clone(),
             subtitle: Some("Type an argument, then Return".to_owned()),
             highlights: Vec::new(),
+            pinned: false,
             symbol: None,
             icon_path: None,
         }]);
@@ -1426,6 +1429,7 @@ impl Surface {
             title,
             subtitle: Some("Type the text, then Return".to_owned()),
             highlights: Vec::new(),
+            pinned: false,
             symbol: None,
             icon_path: None,
         }]);
@@ -1591,6 +1595,7 @@ fn mode_row(id: &ItemId, indices: &[u32]) -> Option<(Row, Hit)> {
             title: title.to_owned(),
             subtitle: Some("Kestrel".to_owned()),
             highlights: indices.to_vec(),
+            pinned: false,
             symbol: Some(symbol.to_owned()),
             icon_path: None,
         },
@@ -1624,6 +1629,7 @@ fn extension_row(catalog: &Catalog, id: &ItemId, indices: &[u32]) -> Option<(Row
             highlights: indices.to_vec(),
             // The manifest has declared an icon since US6 and nothing read
             // it, so every extension command showed the same blank gutter.
+            pinned: false,
             symbol: None,
             icon_path: installed
                 .manifest
@@ -1658,16 +1664,15 @@ fn render(
     // pinned comes first, under its own heading, and everything the ranker
     // suggests follows under another. With a query there are no sections —
     // the list is an answer to what was typed.
-    let favorites = if query.is_empty() {
-        pinned_keys(store)
-    } else {
-        std::collections::HashSet::new()
-    };
-    let split = if favorites.is_empty() {
-        None
-    } else {
+    // Read whatever is typed: the sections are an empty-query idea, but the
+    // mark beside a pinned row is what tells the owner, mid-search, that
+    // this is one of theirs — there is no heading overhead to say it.
+    let favorites = pinned_keys(store);
+    let split = if query.is_empty() && !favorites.is_empty() {
         let count = partition_pinned(&mut results, &favorites);
         (count > 0).then_some(count)
+    } else {
+        None
     };
 
     shown.clear();
@@ -1685,6 +1690,7 @@ fn render(
             title: answer.display.clone(),
             subtitle: Some(query.clone()),
             highlights: Vec::new(),
+            pinned: false,
             symbol: Some("equal".to_owned()),
             icon_path: None,
         });
@@ -1695,7 +1701,17 @@ fn render(
         shown_ids.push(None);
     }
 
-    build_rows(&results, split, &mut rows, shown, shown_ids, catalog);
+    build_rows(
+        &results,
+        &Sections {
+            split,
+            pinned: &favorites,
+        },
+        &mut rows,
+        shown,
+        shown_ids,
+        catalog,
+    );
 
     if rows.is_empty() {
         let message = if query.is_empty() {
@@ -1753,6 +1769,7 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
         title: title.to_owned(),
         subtitle: None,
         highlights: Vec::new(),
+        pinned: false,
         symbol: None,
         icon_path: None,
     };
@@ -1762,6 +1779,7 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
             title: confirmation.prompt().to_owned(),
             subtitle: None,
             highlights: Vec::new(),
+            pinned: false,
             symbol: None,
             icon_path: None,
         },
@@ -1873,19 +1891,31 @@ fn resolve_snippet(snippet: &kestrel_store::Snippet) -> (String, usize) {
 
 /// Turns ranked results into rows, inserting the two section headings when
 /// the panel is showing a shelf rather than an answer.
+/// How a result set is grouped and which of it the owner pinned.
+///
+/// Passed together because they come from the same question — what is on
+/// the shelf — and separately they would be two more arguments on a
+/// function that already takes six.
+struct Sections<'a> {
+    /// Where Suggestions begin, when the panel is showing a shelf.
+    split: Option<usize>,
+    pinned: &'a std::collections::HashSet<String>,
+}
+
 fn build_rows(
     results: &[kestrel_core::matcher::MatchResult],
-    split: Option<usize>,
+    sections: &Sections<'_>,
     rows: &mut Vec<Row>,
     shown: &mut Vec<Hit>,
     shown_ids: &mut Vec<Option<ItemId>>,
     catalog: &Catalog,
 ) {
     for (index, result) in results.iter().enumerate() {
+        let pinned = sections.pinned.contains(&favorite_key(&result.item_id));
         if rows.len() >= VISIBLE_ROWS {
             break;
         }
-        if let Some(count) = split {
+        if let Some(count) = sections.split {
             if index == 0 {
                 push_header(rows, shown, shown_ids, "Favourites");
             } else if index == count {
@@ -1904,6 +1934,7 @@ fn build_rows(
                 title: snippet.name.clone(),
                 subtitle: Some(preview(&snippet.body)),
                 highlights: result.indices.clone(),
+                pinned,
                 symbol: Some("text.quote".to_owned()),
                 icon_path: None,
             });
@@ -1928,6 +1959,7 @@ fn build_rows(
                 title: link.name.clone(),
                 subtitle: Some(link.destination.clone()),
                 highlights: result.indices.clone(),
+                pinned,
                 symbol: Some("link".to_owned()),
                 icon_path: None,
             });
@@ -1956,6 +1988,7 @@ fn build_rows(
                     "System".to_owned()
                 }),
                 highlights: result.indices.clone(),
+                pinned,
                 symbol: Some("gearshape".to_owned()),
                 icon_path: None,
             });
@@ -1975,6 +2008,7 @@ fn build_rows(
             title: app.name.clone(),
             subtitle: Some(app.bundle_id.clone()),
             highlights: result.indices.clone(),
+            pinned,
             symbol: None,
             icon_path: Some(app.path.to_string_lossy().into_owned()),
         });
@@ -1998,6 +2032,7 @@ fn push_header(
         title: title.to_owned(),
         subtitle: None,
         highlights: Vec::new(),
+        pinned: false,
         symbol: None,
         icon_path: None,
     });

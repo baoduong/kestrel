@@ -32,6 +32,8 @@ const HEADER_FONT_SIZE: f64 = 12.0;
 const SUBTITLE_FONT_SIZE: f64 = 13.0;
 /// A calculation's result, large enough to be the thing you came for.
 const ANSWER_FONT_SIZE: f64 = 28.0;
+/// The pin mark beside a pinned row's title.
+const PIN_SIZE: f64 = 11.0;
 /// The subtitle's own width; its right edge sits on the row's right margin.
 const SUBTITLE_WIDTH: f64 = 240.0;
 /// What the title gets: everything from the icon gutter to 12 pt short of
@@ -65,6 +67,10 @@ pub struct Row {
     pub subtitle: Option<String>,
     /// Grapheme positions in `title` that the query matched, from the matcher.
     pub highlights: Vec<u32>,
+    /// Whether the owner has pinned this. Drawn as a small mark after the
+    /// title, because in a search there is no Favourites heading overhead
+    /// to say so and the row would look like any other.
+    pub pinned: bool,
     /// An SF Symbol to draw when there is no file icon, so a row without
     /// one keeps the same anatomy as a row with one instead of leaving a
     /// hole where the gutter is.
@@ -82,6 +88,8 @@ pub struct ResultList {
     headers: Vec<bool>,
     /// One behind each row, filled only for the selected one.
     highlights: Vec<Retained<objc2_app_kit::NSBox>>,
+    /// The pin mark after each row's title, hidden unless that row is one.
+    pins: Vec<Retained<NSImageView>>,
     container: Retained<NSView>,
     icons: Vec<Retained<NSImageView>>,
     titles: Vec<Retained<NSTextField>>,
@@ -108,6 +116,7 @@ impl ResultList {
         container.addSubview(&rule);
 
         let mut highlights = Vec::with_capacity(VISIBLE_ROWS);
+        let mut pins = Vec::with_capacity(VISIBLE_ROWS);
         let mut icons = Vec::with_capacity(VISIBLE_ROWS);
         let mut titles = Vec::with_capacity(VISIBLE_ROWS);
         let mut subtitles = Vec::with_capacity(VISIBLE_ROWS);
@@ -174,7 +183,17 @@ impl ResultList {
             container.addSubview(&icon);
             container.addSubview(&title);
             container.addSubview(&subtitle);
+            let pin = NSImageView::initWithFrame(
+                NSImageView::alloc(mtm),
+                NSRect::new(NSPoint::new(0.0, y + 13.0), NSSize::new(PIN_SIZE, PIN_SIZE)),
+            );
+            pin.setImage(symbol_for(Some("pin.fill")).as_deref());
+            pin.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+            pin.setHidden(true);
+            container.addSubview(&pin);
+
             highlights.push(highlight);
+            pins.push(pin);
             icons.push(icon);
             titles.push(title);
             subtitles.push(subtitle);
@@ -182,6 +201,7 @@ impl ResultList {
 
         Self {
             rule,
+            pins,
             headers: vec![false; VISIBLE_ROWS],
             highlights,
             container,
@@ -232,6 +252,7 @@ impl ResultList {
                     self.titles[index].setStringValue(&NSString::from_str(&row.title));
                     self.icons[index].setImage(None);
                 }
+                self.place_pin(index, row);
             } else {
                 self.subtitles[index].setStringValue(&NSString::from_str(""));
                 self.titles[index].setStringValue(&NSString::from_str(""));
@@ -367,6 +388,28 @@ impl ResultList {
         )]
         let rows = self.shown.min(VISIBLE_ROWS) as f64;
         rows * ROW_HEIGHT
+    }
+
+    /// Puts the pin mark just past the end of the title's drawn text.
+    ///
+    /// Measured rather than set at a fixed column: at a fixed one it floats
+    /// away from short titles and reads as belonging to the subtitle.
+    fn place_pin(&self, index: usize, row: &Row) {
+        let pin = &self.pins[index];
+        if !row.pinned {
+            pin.setHidden(true);
+            return;
+        }
+        // Asking the field how wide its text wants to be: objc2 exports
+        // neither NSAttributedString::size nor sizeWithAttributes.
+        let drawn = self.titles[index]
+            .sizeThatFits(NSSize::new(TITLE_WIDTH, ROW_HEIGHT))
+            .width;
+        let title_x = self.titles[index].frame().origin.x;
+        let limit = title_x + TITLE_WIDTH - PIN_SIZE;
+        let y = pin.frame().origin.y;
+        pin.setFrameOrigin(NSPoint::new((title_x + drawn + 6.0).min(limit), y));
+        pin.setHidden(false);
     }
 
     /// Moves the selection to a row chosen by the caller rather than by the
