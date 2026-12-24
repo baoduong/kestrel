@@ -1,0 +1,31 @@
+schema_version = 1
+id = "dev.baoduong.notes"
+name = "Notes"
+version = "1.0.0"
+description = "Local markdown notes you can search, pin and open from the launcher"
+executable = "bin/notes"
+
+# Notes are plain files under the extension's own data directory, read and
+# written with the standard library. Nothing here touches the network, so the
+# default timeout is plenty — the slowest thing it does is read a folder.
+
+[[commands]]
+id = "notes"
+title = "Search Notes"
+subtitle = "Find a note by its words, its title or its tags"
+mode = "list"
+keywords = ["note", "notes", "ghi chú", "md", "markdown"]
+
+[[commands]]
+id = "new-note"
+title = "New Note"
+subtitle = "Write what you type to a new markdown note"
+mode = "action"
+keywords = ["note", "new", "jot", "ghi"]
+
+[[preferences]]
+id = "editor_opens_note"
+title = "Open a note on creation"
+description = "Open a new note in your markdown editor as soon as it is written, instead of only naming it."
+type = "boolean"
+default = false
