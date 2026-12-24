@@ -34,6 +34,9 @@ const SUBTITLE_FONT_SIZE: f64 = 13.0;
 const ANSWER_FONT_SIZE: f64 = 28.0;
 /// The pin mark beside a pinned row's title.
 const PIN_SIZE: f64 = 11.0;
+/// How far a heading sits above the floor of its slot: close to the group
+/// it introduces, far from the one it follows.
+const HEADING_BASELINE: f64 = 5.0;
 /// Where a 28 pt label sits inside a 38 pt row so its text centres on the
 /// same line as the 24 pt icon. It was 8 for titles and 10 for subtitles,
 /// which put the words three points above the icon in every row.
@@ -277,7 +280,7 @@ impl ResultList {
                     - f64::from(u32::try_from(index + 1).unwrap_or(0)) * ROW_HEIGHT;
                 let frame = self.titles[index].frame();
                 self.titles[index].setFrame(NSRect::new(
-                    NSPoint::new(frame.origin.x, row_y + text_inset(size)),
+                    NSPoint::new(frame.origin.x, row_y + inset_for(row.emphasis)),
                     NSSize::new(frame.size.width, line_height(size)),
                 ));
 
@@ -605,6 +608,21 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// The font and colour one kind of row is drawn in.
+/// Where this kind of row's label sits in its slot.
+///
+/// Everything is centred except a heading, which belongs to the group
+/// underneath it. Centred, it sat the same distance from the row above as
+/// from the one below and read as separating them rather than introducing
+/// one, so it is weighted low in its own slot.
+fn inset_for(emphasis: Emphasis) -> f64 {
+    let size = font_size_for(emphasis);
+    if emphasis == Emphasis::Heading {
+        HEADING_BASELINE
+    } else {
+        text_inset(size)
+    }
+}
+
 /// The size `style_for` draws this kind of row at.
 ///
 /// A label's frame is built for one size and its font set to another, so
