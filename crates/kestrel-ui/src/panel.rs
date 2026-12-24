@@ -106,6 +106,20 @@ define_class!(
 );
 
 const WIDTH: f64 = 680.0;
+
+/// The query field's height, the gap above and below the rows, and the
+/// footer. Everything except the rows themselves.
+///
+/// A panel that is always its tallest reads as something that failed to
+/// load: with one row of content, seven eighths of it is empty, and the eye
+/// goes looking for what is missing instead of reading the answer. Spotlight
+/// and Raycast both fit the panel to what is in it.
+pub const QUERY_HEIGHT: f64 = 52.0;
+pub const FOOTER_HEIGHT: f64 = 28.0;
+pub const GAP: f64 = 8.0;
+/// What a panel measures with no rows at all.
+pub const BASE_HEIGHT: f64 = QUERY_HEIGHT + GAP + GAP + FOOTER_HEIGHT;
+const FOOTER_FONT_SIZE: f64 = 12.0;
 const HEIGHT: f64 = 420.0;
 
 /// Fraction of the screen height the panel's top edge sits below. Centring
@@ -129,12 +143,16 @@ pub struct PanelState {
 pub struct Panel {
     window: Retained<KestrelPanel>,
     content: Retained<NSVisualEffectView>,
-    /// The line along the bottom naming what the keyboard can do right now.
+    /// What the panel is listing, at the bottom left.
+    footer_context: Retained<objc2_app_kit::NSTextField>,
+    /// The keys that do something right now, at the bottom right.
     ///
-    /// Empty most of the time. A footer that always shows something trains
-    /// the eye to ignore it, and the one moment it matters — an answer on
-    /// screen, waiting for Cmd-C or Cmd-V — is the moment it must be read.
-    footer: Retained<objc2_app_kit::NSTextField>,
+    /// Permanent rather than occasional. Kestrel's rule is that every
+    /// affordance names its key, and a footer that appears in one state out
+    /// of ten reads as part of that state rather than part of the panel.
+    footer_keys: Retained<objc2_app_kit::NSTextField>,
+    /// The hairline above the footer band.
+    footer_rule: Retained<objc2_app_kit::NSBox>,
 }
 
 impl Panel {
@@ -191,22 +209,46 @@ impl Panel {
         content.setMaterial(NSVisualEffectMaterial::HUDWindow);
         content.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         content.setState(NSVisualEffectState::Active);
-        let footer = {
-            let frame = NSRect::new(NSPoint::new(18.0, 12.0), NSSize::new(WIDTH - 36.0, 18.0));
+        let label = |x: f64, width: f64, right: bool| {
             let field = objc2_app_kit::NSTextField::initWithFrame(
                 objc2_app_kit::NSTextField::alloc(mtm),
-                frame,
+                NSRect::new(NSPoint::new(x, 7.0), NSSize::new(width, 15.0)),
             );
             field.setBezeled(false);
             field.setDrawsBackground(false);
             field.setEditable(false);
             field.setSelectable(false);
-            field.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(12.0)));
+            field.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(
+                FOOTER_FONT_SIZE,
+            )));
             field.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
-            field.setStringValue(&objc2_foundation::NSString::from_str(""));
+            field.setAlignment(if right {
+                objc2_app_kit::NSTextAlignment::Right
+            } else {
+                objc2_app_kit::NSTextAlignment::Left
+            });
+            field.setUsesSingleLineMode(true);
+            field.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
             field
         };
-        content.addSubview(&footer);
+        let half = (WIDTH - 36.0) / 2.0;
+        let footer_context = label(18.0, half, false);
+        let footer_keys = label(18.0 + half, half, true);
+
+        // The band needs a top edge, or the keys read as text that fell off
+        // the bottom of the list.
+        let footer_rule = objc2_app_kit::NSBox::initWithFrame(
+            objc2_app_kit::NSBox::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, FOOTER_HEIGHT), NSSize::new(WIDTH, 1.0)),
+        );
+        footer_rule.setBoxType(objc2_app_kit::NSBoxType::Custom);
+        footer_rule.setBorderWidth(0.0);
+        footer_rule.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
+        footer_rule.setFillColor(&objc2_app_kit::NSColor::separatorColor());
+
+        content.addSubview(&footer_rule);
+        content.addSubview(&footer_context);
+        content.addSubview(&footer_keys);
 
         // Borderless means no title bar to grab. Dragging the background
         // is the only way left to move the panel off whatever it is
@@ -219,15 +261,88 @@ impl Panel {
         Self {
             window,
             content,
-            footer,
+            footer_context,
+            footer_keys,
+            footer_rule,
         }
     }
 
-    /// Names what the keyboard can do, or nothing when it can do nothing
-    /// beyond the usual.
-    pub fn set_footer(&self, text: &str) {
-        self.footer
-            .setStringValue(&objc2_foundation::NSString::from_str(text));
+    /// Puts the footer above the query field and result list, which are
+    /// added after it and would otherwise cover it once the panel is short
+    /// enough for the list to reach the bottom.
+    pub fn raise_footer(&self) {
+        for view in [
+            &*self.footer_rule as &objc2_app_kit::NSView,
+            &*self.footer_context,
+            &*self.footer_keys,
+        ] {
+            view.removeFromSuperview();
+            self.content.addSubview(view);
+        }
+    }
+
+    /// The y where the result list's bottom edge belongs: above the footer
+    /// band, with the standard gap.
+    #[must_use]
+    pub const fn rows_bottom() -> f64 {
+        FOOTER_HEIGHT + GAP
+    }
+
+    /// Names what the panel is listing and which keys act on it.
+    ///
+    /// Each action is a key and the word for what it does. The key is drawn
+    /// in `labelColor` Semibold and the word in `secondaryLabelColor`
+    /// Regular, so the eye can separate the two — without that they read as
+    /// one grey phrase and the key stops being findable.
+    pub fn set_footer(&self, context: &str, actions: &[(&str, &str)]) {
+        use objc2_foundation::{NSMutableAttributedString, NSRange, NSString};
+
+        self.footer_context
+            .setStringValue(&NSString::from_str(context));
+
+        // Built as one plain string with the key ranges noted, then styled —
+        // the same shape `highlighted` uses for match positions, and the
+        // only one of the two AppKit offers that takes UTF-16 ranges.
+        let mut plain = String::new();
+        let mut keys: Vec<(usize, usize)> = Vec::with_capacity(actions.len());
+        for (key, word) in actions {
+            if !plain.is_empty() {
+                plain.push_str("   ");
+            }
+            keys.push((plain.encode_utf16().count(), key.encode_utf16().count()));
+            plain.push_str(key);
+            plain.push(' ');
+            plain.push_str(word);
+        }
+
+        let line = NSMutableAttributedString::from_nsstring(&NSString::from_str(&plain));
+        let whole = NSRange {
+            location: 0,
+            length: plain.encode_utf16().count(),
+        };
+        // SAFETY: every range below is counted in UTF-16 units from the same
+        // string the attributed string was built from.
+        unsafe {
+            line.addAttribute_value_range(
+                objc2_app_kit::NSForegroundColorAttributeName,
+                &objc2_app_kit::NSColor::secondaryLabelColor(),
+                whole,
+            );
+            // Bold rather than the semibold the concept names: objc2
+            // exports neither the weight constants nor the weighted
+            // constructor, and at 12 pt the two are hard to tell apart.
+            let key_font = objc2_app_kit::NSFont::boldSystemFontOfSize(FOOTER_FONT_SIZE);
+            for (location, length) in keys {
+                let range = NSRange { location, length };
+                line.addAttribute_value_range(objc2_app_kit::NSFontAttributeName, &key_font, range);
+                line.addAttribute_value_range(
+                    objc2_app_kit::NSForegroundColorAttributeName,
+                    &objc2_app_kit::NSColor::labelColor(),
+                    range,
+                );
+            }
+        }
+        self.footer_keys.setAttributedStringValue(&line);
     }
 
     /// Says whether an answer is on screen, which is what makes Cmd-C and
@@ -279,15 +394,47 @@ impl Panel {
     /// Places the panel on the screen the pointer is on, not the one holding
     /// the frontmost window. The owner looks where the pointer is.
     fn position(&self, mtm: MainThreadMarker) {
-        let Some(screen) = NSScreen::mainScreen(mtm) else {
+        let Some(top) = Self::top_edge(mtm) else {
             return;
         };
+        let frame = self.window.frame();
+        self.window
+            .setFrameOrigin(NSPoint::new(top.0, top.1 - frame.size.height));
+    }
+
+    /// Where the panel's left and top edges belong on the current screen.
+    ///
+    /// The top is what stays put. Growing a window downward from a fixed top
+    /// keeps the query field under the caret the owner is already looking
+    /// at; growing it from a fixed bottom would walk the field up the screen
+    /// as results arrive.
+    fn top_edge(mtm: MainThreadMarker) -> Option<(f64, f64)> {
+        let screen = NSScreen::mainScreen(mtm)?;
         let visible = screen.visibleFrame();
+        Some((
+            visible.origin.x + (visible.size.width - WIDTH) / 2.0,
+            visible.origin.y + visible.size.height - (visible.size.height * VERTICAL_BIAS),
+        ))
+    }
 
-        let x = visible.origin.x + (visible.size.width - WIDTH) / 2.0;
-        let y =
-            visible.origin.y + visible.size.height - HEIGHT - (visible.size.height * VERTICAL_BIAS);
-
-        self.window.setFrameOrigin(NSPoint::new(x, y));
+    /// Resizes to fit `content` points of rows, keeping the top edge where
+    /// it is.
+    ///
+    /// Clamped to the eight rows the list can draw, so a long result set
+    /// cannot push the panel off the bottom of the screen.
+    pub fn set_content_height(&self, mtm: MainThreadMarker, content: f64) {
+        let height = (BASE_HEIGHT + content.max(0.0)).min(HEIGHT);
+        let frame = self.window.frame();
+        if (frame.size.height - height).abs() < 0.5 {
+            return;
+        }
+        let Some((x, top)) = Self::top_edge(mtm) else {
+            return;
+        };
+        self.window.setFrame_display_animate(
+            NSRect::new(NSPoint::new(x, top - height), NSSize::new(WIDTH, height)),
+            true,
+            false,
+        );
     }
 }

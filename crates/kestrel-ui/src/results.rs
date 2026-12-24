@@ -291,6 +291,20 @@ impl ResultList {
         }
     }
 
+    /// How tall the rows area needs to be for what is on screen.
+    ///
+    /// The panel asks this to size itself, so a one-row answer gets a
+    /// one-row panel instead of eight rows of empty.
+    #[must_use]
+    pub fn content_height(&self) -> f64 {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "at most VISIBLE_ROWS, which is 8"
+        )]
+        let rows = self.shown.min(VISIBLE_ROWS) as f64;
+        rows * ROW_HEIGHT
+    }
+
     #[must_use]
     pub fn selected(&self) -> Option<usize> {
         (self.shown > 0 && !self.headers[self.selected]).then_some(self.selected)

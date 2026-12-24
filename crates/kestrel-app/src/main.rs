@@ -39,7 +39,6 @@ use std::time::Duration;
 const TICK: Duration = Duration::from_millis(40);
 
 const PANEL_WIDTH: f64 = 680.0;
-const LIST_HEIGHT: f64 = 348.0;
 
 mod alias_cli;
 mod bus;
@@ -194,6 +193,14 @@ fn main() {
         }
 
         surface.handle_keys(&catalog, store.as_ref(), runner.as_ref());
+
+        // Once per turn rather than after each of the fifteen places that
+        // change the rows. Missing one of those is this project's most
+        // repeated defect, and `fit` costs nothing when the height is
+        // already right.
+        if surface.open {
+            surface.fit();
+        }
     }
 }
 
@@ -740,7 +747,7 @@ impl Surface {
         self.answer = None;
         self.shown.clear();
         self.panel.set_answering(false);
-        self.panel.set_footer("");
+        self.panel.set_footer("", &[]);
         self.file_query.clear();
         self.field.set_placeholder("Search");
     }
@@ -1090,6 +1097,33 @@ impl Surface {
 
     /// Escape clears what was typed; a second Escape closes the panel.
     ///
+    /// Sizes the panel to what is on screen and puts the field and list
+    /// where the new height needs them.
+    ///
+    /// Called after anything that changes the rows. The top edge does not
+    /// move, so the query field stays under the caret the owner is already
+    /// looking at.
+    fn fit(&mut self) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let content = self.list.content_height();
+        self.panel.set_content_height(mtm, content);
+
+        let bottom = Panel::rows_bottom();
+        // The list container is always eight rows tall and draws from its
+        // own top, so moving its origin is what puts row zero under the
+        // query field. The unused rows fall below the panel's edge, where
+        // nothing draws them.
+        self.list
+            .view()
+            .setFrameOrigin(NSPoint::new(0.0, bottom + content - MAX_ROWS_HEIGHT));
+        self.field.view().setFrameOrigin(NSPoint::new(
+            18.0,
+            bottom + content + kestrel_ui::panel::GAP,
+        ));
+    }
+
     /// One key doing two things in sequence beats two keys doing one each:
     /// the owner who mistyped wants the query gone, the owner who is
     /// finished wants the panel gone, and which one they are is answered by
@@ -1102,6 +1136,24 @@ impl Surface {
         self.field.clear();
         let _ = self.field.take_dirty();
         self.refresh(catalog, store);
+    }
+
+    /// What the panel is listing, for the footer's left side.
+    ///
+    /// Naming the mode is what stops the keys on the right from looking
+    /// like they belong to the whole application rather than to what is on
+    /// screen right now.
+    fn context_label(&self) -> String {
+        if self.files.is_some() {
+            return "Files".to_owned();
+        }
+        if self.awaiting.is_some() {
+            return "Argument".to_owned();
+        }
+        if let Some(running) = &self.awaiting_extension {
+            return running.clone();
+        }
+        "Applications".to_owned()
     }
 
     /// Says what Cmd-Return would do to the row under the selection.
@@ -1121,13 +1173,21 @@ impl Surface {
             .zip(store)
             .map(|(id, store)| store.is_favorite(&favorite_key(id)).unwrap_or(false));
 
-        self.panel.set_footer(match pinned {
-            Some(true) => "⌘↵  unpin",
-            Some(false) => "⌘↵  pin",
+        let context = self.context_label();
+        match pinned {
+            Some(true) => self
+                .panel
+                .set_footer(&context, &[("⌘↩", "Unpin"), ("↩", "Open")]),
+            Some(false) => self
+                .panel
+                .set_footer(&context, &[("⌘↩", "Pin"), ("↩", "Open")]),
             // Nothing pinnable under the selection: a calculation, a file,
             // a heading, or an empty list.
-            None => "",
-        });
+            None if self.list.selected().is_some() => {
+                self.panel.set_footer(&context, &[("↩", "Open")]);
+            }
+            None => self.panel.set_footer(&context, &[]),
+        }
     }
 
     /// Pins the selected row, or unpins it, and says which it became.
@@ -1137,7 +1197,7 @@ impl Surface {
     fn toggle_favorite(&mut self, catalog: &Catalog, store: Option<&Rc<Store>>) {
         let Some(store) = store else {
             self.panel
-                .set_footer("Favourites need the database, which did not open");
+                .set_footer("Favourites need the database, which did not open", &[]);
             return;
         };
         let Some(id) = self
@@ -1146,19 +1206,19 @@ impl Surface {
             .and_then(|index| self.shown_ids.get(index))
             .and_then(Option::as_ref)
         else {
-            self.panel.set_footer("Nothing here can be pinned");
+            self.panel.set_footer("Nothing here can be pinned", &[]);
             return;
         };
 
         match store.toggle_favorite(&favorite_key(id), now_seconds()) {
-            Ok(pinned) => {
-                self.panel
-                    .set_footer(if pinned { "Pinned" } else { "Unpinned" });
-                self.refresh(catalog, Some(store));
-            }
+            // No announcement: `refresh` calls `update_footer`, which says
+            // what the key would do to the row as it now stands. Saying
+            // "Pinned" here would put a message about the past in the slot
+            // that describes the present.
+            Ok(_) => self.refresh(catalog, Some(store)),
             Err(error) => {
                 eprintln!("kestrel: {error}");
-                self.panel.set_footer("Could not change favourites");
+                self.panel.set_footer("Could not change favourites", &[]);
             }
         }
     }
@@ -1222,7 +1282,7 @@ impl Surface {
                 self.list.set_answer(message);
                 self.panel.set_answering(true);
                 self.panel
-                    .set_footer("⌘V  replace the selection          ⌘C  copy");
+                    .set_footer("Answer", &[("⌘V", "Replace the selection"), ("⌘C", "Copy")]);
             }
             Effect::ShowItems { items } => {
                 let titles: Vec<String> = items
@@ -2183,19 +2243,27 @@ const fn to_frame(rect: Rect) -> Frame {
 }
 
 /// Builds the panel and the query field and result list it contains.
+/// The tallest the rows area ever gets: the eight rows the list can draw.
+const MAX_ROWS_HEIGHT: f64 = 38.0 * 8.0;
+
 fn build_panel(mtm: MainThreadMarker) -> (Panel, QueryField, ResultList) {
     // The field is built first so the panel can share its command queue:
     // Cmd-C and Cmd-V have to be claimed before the field editor sees them,
     // and they must arrive in order with the navigation keys around them.
     let field = QueryField::new(mtm, PANEL_WIDTH - 36.0);
     let panel = Panel::new(mtm, field.shared());
-    field
-        .view()
-        .setFrameOrigin(NSPoint::new(18.0, LIST_HEIGHT + 4.0));
     panel.content_view().addSubview(field.view());
 
-    let list = ResultList::new(mtm, PANEL_WIDTH, LIST_HEIGHT);
+    // Always eight rows tall. `fit` moves it so row zero sits under the
+    // query field, and the rows past the end fall below the panel's edge
+    // where nothing draws them.
+    let list = ResultList::new(mtm, PANEL_WIDTH, MAX_ROWS_HEIGHT);
     panel.content_view().addSubview(list.view());
+
+    // The footer is created with the panel and so sits under everything
+    // added here. Once the panel is short, the list reaches the bottom and
+    // would cover it.
+    panel.raise_footer();
 
     (panel, field, list)
 }
