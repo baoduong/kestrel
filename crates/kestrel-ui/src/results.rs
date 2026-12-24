@@ -34,6 +34,10 @@ const SUBTITLE_FONT_SIZE: f64 = 13.0;
 const ANSWER_FONT_SIZE: f64 = 28.0;
 /// The pin mark beside a pinned row's title.
 const PIN_SIZE: f64 = 11.0;
+/// Where a 28 pt label sits inside a 38 pt row so its text centres on the
+/// same line as the 24 pt icon. It was 8 for titles and 10 for subtitles,
+/// which put the words three points above the icon in every row.
+const TEXT_INSET: f64 = 5.0;
 /// The subtitle's own width; its right edge sits on the row's right margin.
 const SUBTITLE_WIDTH: f64 = 240.0;
 /// What the title gets: everything from the icon gutter to 12 pt short of
@@ -153,12 +157,12 @@ impl ResultList {
             let title = label(
                 mtm,
                 TITLE_WIDTH,
-                y + 8.0,
+                y + TEXT_INSET,
                 TITLE_FONT_SIZE,
                 true,
                 NSLineBreakMode::ByTruncatingTail,
             );
-            title.setFrameOrigin(NSPoint::new(PADDING + ICON_SIZE + 12.0, y + 8.0));
+            title.setFrameOrigin(NSPoint::new(PADDING + ICON_SIZE + 12.0, y + TEXT_INSET));
             // Full contrast on every title. Dimming the unselected ones made
             // seven results out of eight read as disabled, and the selection
             // already has a fill of its own to say which is which.
@@ -169,7 +173,7 @@ impl ResultList {
             let subtitle = label(
                 mtm,
                 SUBTITLE_WIDTH,
-                y + 8.0,
+                y + TEXT_INSET,
                 SUBTITLE_FONT_SIZE,
                 false,
                 NSLineBreakMode::ByTruncatingMiddle,
@@ -178,7 +182,10 @@ impl ResultList {
             subtitle.setTextColor(Some(&NSColor::tertiaryLabelColor()));
             // Anchored so its right edge lands on the row's right margin,
             // with a 12 pt gap guaranteed before the title's right edge.
-            subtitle.setFrameOrigin(NSPoint::new(width - PADDING - SUBTITLE_WIDTH, y + 10.0));
+            subtitle.setFrameOrigin(NSPoint::new(
+                width - PADDING - SUBTITLE_WIDTH,
+                y + TEXT_INSET,
+            ));
 
             container.addSubview(&icon);
             container.addSubview(&title);
@@ -252,6 +259,16 @@ impl ResultList {
                     self.titles[index].setStringValue(&NSString::from_str(&row.title));
                     self.icons[index].setImage(None);
                 }
+                // A heading labels the group, so it starts where the panel
+                // starts. Only a result's title belongs past the icon.
+                let title_x = if row.emphasis == Emphasis::Heading {
+                    PADDING
+                } else {
+                    PADDING + ICON_SIZE + 12.0
+                };
+                let title_y = self.titles[index].frame().origin.y;
+                self.titles[index].setFrameOrigin(NSPoint::new(title_x, title_y));
+
                 self.place_pin(index, row);
             } else {
                 self.subtitles[index].setStringValue(&NSString::from_str(""));
@@ -463,7 +480,10 @@ impl ResultList {
                 // title here is an attributed string whose colours cannot
                 // be overridden from the field — so the fill has to be
                 // something the existing text stays readable on.
-                NSColor::unemphasizedSelectedContentBackgroundColor()
+                // The unemphasised grey disappears into this material. The
+                // accent at a fifth reads as a selection and still leaves
+                // label-coloured text legible on top of it.
+                NSColor::controlAccentColor().colorWithAlphaComponent(0.20)
             } else {
                 NSColor::clearColor()
             };

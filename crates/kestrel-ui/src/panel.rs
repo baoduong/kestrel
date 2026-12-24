@@ -256,6 +256,15 @@ impl Panel {
         // underneath makes necessary.
         window.setMovableByWindowBackground(true);
 
+        // The window changes height with its content, and a content view
+        // left at its original size hangs past the bottom edge — where the
+        // material's rounded corners are, so they get clipped off and the
+        // panel renders as a hard-edged box.
+        content.setAutoresizingMask(
+            objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable
+                | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+
         window.setContentView(Some(&content));
 
         Self {
@@ -320,12 +329,24 @@ impl Panel {
             location: 0,
             length: plain.encode_utf16().count(),
         };
+        // An attributed string carries its own paragraph style, so the
+        // field's own alignment never reaches it — the same trap that made
+        // setTextColor silently do nothing on the result titles. The keys
+        // sat mid-footer with a third of the bar empty to their right.
+        let paragraph = objc2_app_kit::NSMutableParagraphStyle::new();
+        paragraph.setAlignment(objc2_app_kit::NSTextAlignment::Right);
+
         // SAFETY: every range below is counted in UTF-16 units from the same
         // string the attributed string was built from.
         unsafe {
             line.addAttribute_value_range(
                 objc2_app_kit::NSForegroundColorAttributeName,
                 &objc2_app_kit::NSColor::secondaryLabelColor(),
+                whole,
+            );
+            line.addAttribute_value_range(
+                objc2_app_kit::NSParagraphStyleAttributeName,
+                &paragraph,
                 whole,
             );
             // Bold rather than the semibold the concept names: objc2
