@@ -102,8 +102,16 @@ define_class!(
     }
 );
 
-/// One line of the 28 pt query font, with room for descenders.
-pub const QUERY_LINE: f64 = 34.0;
+/// The query is the one thing always on screen, so it is the largest text
+/// in the panel.
+pub const QUERY_FONT_SIZE: f64 = 28.0;
+
+/// One line of the query font, measured rather than guessed.
+#[must_use]
+pub fn query_line() -> f64 {
+    let font = NSFont::systemFontOfSize(QUERY_FONT_SIZE);
+    (font.ascender() - font.descender()).ceil()
+}
 
 pub struct QueryField {
     field: Retained<NSTextField>,
@@ -121,20 +129,19 @@ impl QueryField {
         // One line tall, like the result labels and for the same reason: a
         // field taller than its text draws that text against its own top
         // edge, which left the caret touching the panel's top border.
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, QUERY_LINE));
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, query_line()));
         let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), frame);
 
         {
             field.setBezeled(false);
             field.setDrawsBackground(false);
             field.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
-            field.setFont(Some(&NSFont::systemFontOfSize(28.0)));
+            field.setFont(Some(&NSFont::systemFontOfSize(QUERY_FONT_SIZE)));
             field.setTextColor(Some(&NSColor::labelColor()));
             field.setPlaceholderString(Some(&NSString::from_str("Search")));
             // Sized to what the font actually needs rather than a guess, so
             // centring the field centres the glyphs.
-            let fitted = field.sizeThatFits(NSSize::new(width, QUERY_LINE));
-            field.setFrameSize(NSSize::new(width, fitted.height));
+            field.setFrameSize(NSSize::new(width, query_line()));
         }
 
         let shared = std::rc::Rc::new(Shared::default());
@@ -153,6 +160,19 @@ impl QueryField {
             delegate,
             shared,
         }
+    }
+
+    /// Where this field sits inside a band of `band` points so its words
+    /// look centred in it.
+    ///
+    /// Centring the line box is not the same as centring the text: the box
+    /// reserves room under the baseline for descenders, and "Search" has
+    /// none, so an evenly centred box left the word riding high with all
+    /// the slack beneath it. Half the descender puts the ink in the middle.
+    #[must_use]
+    pub fn inset_in(&self, band: f64) -> f64 {
+        let descender = NSFont::systemFontOfSize(QUERY_FONT_SIZE).descender();
+        (band - self.field.frame().size.height) / 2.0 + descender / 2.0
     }
 
     #[must_use]

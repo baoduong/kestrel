@@ -48,7 +48,11 @@ fn heading(title: &str) -> Row {
 }
 
 /// Shows the panel, lets the window server catch up, and captures it.
-fn shoot(mtm: MainThreadMarker, panel: &Panel, name: &str) {
+fn shoot(mtm: MainThreadMarker, panel: &Panel, field: &kestrel_ui::search::QueryField, name: &str) {
+    // The panel takes key focus when shown, so anything typed at the
+    // terminal while this runs lands in the query and ends up in the
+    // capture. Evidence has to be the same every run.
+    field.clear();
     panel.show(mtm);
     // The window server needs turns of this run loop before it has drawn
     // what was just asked for; capturing immediately photographs the frame
@@ -81,7 +85,7 @@ fn place(
         0.0,
         bottom + rows - 38.0 * 8.0,
     ));
-    let inset = (kestrel_ui::panel::QUERY_HEIGHT - field.view().frame().size.height) / 2.0;
+    let inset = field.inset_in(kestrel_ui::panel::QUERY_HEIGHT);
     field.view().setFrameOrigin(objc2_foundation::NSPoint::new(
         18.0,
         bottom + rows + kestrel_ui::panel::GAP + inset,
@@ -111,12 +115,12 @@ fn main() {
     ]);
     panel.set_footer("Applications", &[("⌘↩", "Unpin"), ("↩", "Open")]);
     place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, "favourites");
+    shoot(mtm, &panel, &field, "favourites");
 
     list.set_message("No matches");
     panel.set_footer("Applications", &[]);
     place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, "no-matches");
+    shoot(mtm, &panel, &field, "no-matches");
 
     list.set_rows(&[Row {
         emphasis: Emphasis::Answer,
@@ -129,7 +133,7 @@ fn main() {
     }]);
     panel.set_footer("Calculator", &[("↩", "Copy")]);
     place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, "calculation");
+    shoot(mtm, &panel, &field, "calculation");
 
     list.set_rows(&[
         Row {
@@ -166,14 +170,14 @@ fn main() {
         &[("↑↓", "Move"), ("↩", "Choose"), ("Esc", "Cancel")],
     );
     place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, "gate");
+    shoot(mtm, &panel, &field, "gate");
 
     // A message straight after an answer: proves the 28 pt styling does not
     // survive into the state that follows it.
     list.set_message("No matches");
     panel.set_footer("Applications", &[]);
     place(mtm, &panel, &list, &field, list.content_height());
-    shoot(mtm, &panel, "message-after-answer");
+    shoot(mtm, &panel, &field, "message-after-answer");
 
     panel.hide();
     println!("\nCompare against figcraft/kestrel-concept.png");
