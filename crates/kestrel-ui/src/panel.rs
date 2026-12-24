@@ -89,22 +89,40 @@ define_class!(
             }
 
             let characters = event.charactersIgnoringModifiers();
-            let command = match characters.map(|c| c.to_string()).as_deref() {
-                // Always available: pinning is about the row under the
-                // selection, which there always is one of.
-                Some("\r") => Command::ToggleFavorite,
-                Some("k") => Command::OpenActions,
-                // Only on top of an answer. Everywhere else these belong to
-                // the field editor, which copies and pastes the query.
-                Some("c") if state.answering.get() => Command::CopyAnswer,
-                Some("v") if state.answering.get() => Command::ReplaceSelection,
-                _ => return objc2::runtime::Bool::NO,
+            let Some(command) = chord(
+                characters.map(|c| c.to_string()).as_deref(),
+                state.answering.get(),
+            ) else {
+                return objc2::runtime::Bool::NO;
             };
             state.shared.pending.borrow_mut().push(command);
             objc2::runtime::Bool::YES
         }
     }
 );
+
+/// Which command a Command-chord means, if any.
+///
+/// Lifted out of `performKeyEquivalent` so that it can be tested. These
+/// four chords are the only way to reach pinning, the answer clipboard and
+/// the action menu, and the method they lived in is `unsafe` objc that no
+/// test could call: the mapping compiled without anything ever checking
+/// that a key still reached the feature behind it.
+fn chord(characters: Option<&str>, answering: bool) -> Option<Command> {
+    match characters {
+        // Always available: pinning is about the row under the selection,
+        // and there is always one of those.
+        Some("\r") => Some(Command::ToggleFavorite),
+        // FR-006's secondary action menu. Whether the selected result has
+        // one to show is the menu's decision, not this key's.
+        Some("k") => Some(Command::OpenActions),
+        // Only on top of an answer. Everywhere else these belong to the
+        // field editor, which copies and pastes the query.
+        Some("c") if answering => Some(Command::CopyAnswer),
+        Some("v") if answering => Some(Command::ReplaceSelection),
+        _ => None,
+    }
+}
 
 const WIDTH: f64 = 680.0;
 
@@ -469,5 +487,43 @@ impl Panel {
             true,
             false,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chord;
+    use crate::search::Command;
+
+    #[test]
+    fn pinning_and_the_action_menu_answer_whether_or_not_there_is_an_answer() {
+        // These two do not depend on what is on screen: there is always a
+        // row under the selection to pin, and the menu itself decides
+        // whether the selected result has anything to offer.
+        for answering in [false, true] {
+            assert_eq!(chord(Some("\r"), answering), Some(Command::ToggleFavorite));
+            assert_eq!(chord(Some("k"), answering), Some(Command::OpenActions));
+        }
+    }
+
+    #[test]
+    fn copy_and_paste_belong_to_the_query_until_there_is_an_answer() {
+        // Claiming these unconditionally would take Cmd-C and Cmd-V away
+        // from the field editor, so the owner could not copy or paste the
+        // thing they were typing.
+        assert_eq!(chord(Some("c"), false), None);
+        assert_eq!(chord(Some("v"), false), None);
+        assert_eq!(chord(Some("c"), true), Some(Command::CopyAnswer));
+        assert_eq!(chord(Some("v"), true), Some(Command::ReplaceSelection));
+    }
+
+    #[test]
+    fn an_unclaimed_chord_is_left_alone() {
+        // Returning a command here is what tells AppKit the event was
+        // handled, so claiming one Kestrel does nothing with would swallow
+        // it from whatever would have acted on it.
+        for characters in [Some("a"), Some("q"), Some("K"), Some(""), None] {
+            assert_eq!(chord(characters, true), None, "{characters:?}");
+        }
     }
 }

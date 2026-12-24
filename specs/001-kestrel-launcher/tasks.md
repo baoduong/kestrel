@@ -122,6 +122,21 @@ stories are built is a rewrite, not a refactor.
   and reads as a broken build. `scripts/install.sh` builds, signs, stops the running copy,
   replaces the bundle, re-registers it, launches it and checks it is actually running.
 
+- [X] T160 **Found 2026-12-24 while looking for what was still unproven; no task owned this.**
+  Make the Command-chord mapping testable, and test it. `performKeyEquivalent` decided what
+  Cmd-Return, Cmd-K, Cmd-C and Cmd-V mean inside an `unsafe` objc method body that no test could
+  call, and nothing anywhere exercised it.
+  - **Why it mattered more than it looked.** Each of those chords is the *only* way to reach the
+    feature behind it: pinning a result, FR-006's action menu, and copying or replacing an
+    extension's answer. A typo in one arm would have compiled, passed every gate, and silently
+    removed a feature — exactly the "written, marked done, nothing reaches it" shape found 22
+    times in this project, but with no `pub fn` to notice was uncalled.
+  - The decision is now `chord(characters, answering)`, a plain function beside the method that
+    calls it, with the `unsafe` block reduced to reading the event. Three tests cover it: the two
+    chords that answer regardless of what is on screen, the two that must stay with the field
+    editor until there is an answer to act on, and the chords Kestrel must leave alone — claiming
+    one it does nothing with would swallow the event from whatever would have handled it.
+
 - [X] T159 **Found 2026-12-24 by searching for an extension's own keyword; no task owned this.**
   Carry a command's declared `subtitle` and `keywords` from its manifest into the corpus.
   `SearchableItem::extension_command` built every extension command with `subtitle: None` and
