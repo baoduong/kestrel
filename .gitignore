@@ -23,3 +23,9 @@ target/
 *.log
 .env*
 examples/extensions/hello-rust/target/
+
+# The concept board is a self-contained archive and is tracked. Everything
+# else here is produced from something that is: renders of the board, and
+# the panel photographs capture_panel writes on every run.
+figcraft/*
+!figcraft/kestrel-concept.figcraft
