@@ -24,7 +24,7 @@ use kestrel_platform::{clipboard, datetime, focus, insertion, permissions};
 use kestrel_store::Store;
 use kestrel_ui::confirm::{Choice, Confirmation, Outcome as Answer};
 use kestrel_ui::panel::Panel;
-use kestrel_ui::results::{FileEmptyState, empty_state_for_query, empty_state_for_scope};
+use kestrel_ui::results::{Emphasis, FileEmptyState, empty_state_for_query, empty_state_for_scope};
 use kestrel_ui::results::{ResultList, Row, VISIBLE_ROWS};
 use kestrel_ui::runloop;
 use kestrel_ui::search::{Command, QueryField};
@@ -767,7 +767,7 @@ impl Surface {
                     self.dismiss();
                 } else {
                     // The answer moved; the rows have to say so.
-                    self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
+                    self.paint_gate();
                 }
                 continue;
             }
@@ -841,7 +841,7 @@ impl Surface {
                     Activation::Confirm(pending) => {
                         self.gate =
                             Some((Confirmation::new(format!("{}?", pending.title())), pending));
-                        self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
+                        self.paint_gate();
                     }
                     Activation::NeedsArgument(id) => self.await_argument(&id, catalog),
                     // The text comes before the run: an extension that
@@ -973,7 +973,7 @@ impl Surface {
         let rows: Vec<Row> = paths
             .iter()
             .map(|path| Row {
-                is_header: false,
+                emphasis: Emphasis::Normal,
                 title: file_label(path),
                 subtitle: Some(path.to_string_lossy().into_owned()),
                 highlights: Vec::new(),
@@ -1084,7 +1084,7 @@ impl Surface {
             .iter()
             .take(VISIBLE_ROWS)
             .map(|title| Row {
-                is_header: false,
+                emphasis: Emphasis::Normal,
                 title: title.clone(),
                 subtitle: None,
                 highlights: Vec::new(),
@@ -1136,6 +1136,30 @@ impl Surface {
         self.field.clear();
         let _ = self.field.take_dirty();
         self.refresh(catalog, store);
+    }
+
+    /// Draws the confirmation gate: its two choices, the tint on whichever
+    /// is chosen, and the keys that answer it.
+    ///
+    /// One place rather than two. The rows and the selection have to agree,
+    /// and the gate tracks its own answer rather than the list's — which is
+    /// why it used to draw radio marks instead of relying on the tint.
+    fn paint_gate(&mut self) {
+        self.shown.clear();
+        self.shown_ids.clear();
+        self.list.set_rows(&confirmation_rows(self.gate.as_ref()));
+
+        let Some((confirmation, pending)) = self.gate.as_ref() else {
+            return;
+        };
+        self.list.select(match confirmation.choice() {
+            Choice::Cancel => 1,
+            Choice::Confirm => 2,
+        });
+        self.panel.set_footer(
+            pending.title(),
+            &[("↑↓", "Move"), ("↩", "Choose"), ("Esc", "Cancel")],
+        );
     }
 
     /// What the panel is listing, for the footer's left side.
@@ -1330,7 +1354,7 @@ impl Surface {
         self.field.clear();
         let _ = self.field.take_dirty();
         self.list.set_rows(&[Row {
-            is_header: false,
+            emphasis: Emphasis::Normal,
             title: link.name.clone(),
             subtitle: Some("Type an argument, then Return".to_owned()),
             highlights: Vec::new(),
@@ -1392,7 +1416,7 @@ impl Surface {
         self.field.clear();
         let _ = self.field.take_dirty();
         self.list.set_rows(&[Row {
-            is_header: false,
+            emphasis: Emphasis::Normal,
             title,
             subtitle: Some("Type the text, then Return".to_owned()),
             highlights: Vec::new(),
@@ -1556,7 +1580,7 @@ fn mode_row(id: &ItemId, indices: &[u32]) -> Option<(Row, Hit)> {
     };
     Some((
         Row {
-            is_header: false,
+            emphasis: Emphasis::Normal,
             title: title.to_owned(),
             subtitle: Some("Kestrel".to_owned()),
             highlights: indices.to_vec(),
@@ -1584,7 +1608,7 @@ fn extension_row(catalog: &Catalog, id: &ItemId, indices: &[u32]) -> Option<(Row
 
     Some((
         Row {
-            is_header: false,
+            emphasis: Emphasis::Normal,
             title: command.title.clone(),
             // Named so a result is never mistaken for one the launcher itself
             // provides.
@@ -1646,9 +1670,11 @@ fn render(
     // match "12*7" is a coincidence.
     if let Some(answer) = calc::evaluate(&query) {
         rows.push(Row {
-            is_header: false,
+            // The reason the panel was summoned, so it is drawn as the
+            // answer rather than as one more row in a list.
+            emphasis: Emphasis::Answer,
             title: answer.display.clone(),
-            subtitle: Some("Copy answer".to_owned()),
+            subtitle: Some(query.clone()),
             highlights: Vec::new(),
             icon_path: None,
         });
@@ -1708,35 +1734,27 @@ fn confirmation_rows(gate: Option<&(Confirmation, system::Command)>) -> Vec<Row>
     // gate rendered a fixed prompt and the word "Cancel", never redrew, and
     // never showed Confirm at all: moving changed the answer with nothing on
     // screen to say so, so the gate looked like it ignored the arrow keys.
-    let mark = |choice: Choice| {
-        if confirmation.choice() == choice {
-            "●"
-        } else {
-            "○"
-        }
+    // No radio marks. They existed because the selection was invisible;
+    // now the tint says which choice is current, the same way it does for
+    // every other row, and ●/○ is a web form pattern for something chosen
+    // with arrow keys.
+    let choice = |title: &str, emphasis| Row {
+        emphasis,
+        title: title.to_owned(),
+        subtitle: None,
+        highlights: Vec::new(),
+        icon_path: None,
     };
     vec![
         Row {
-            is_header: false,
+            emphasis: Emphasis::Question,
             title: confirmation.prompt().to_owned(),
-            subtitle: Some("Up or down to choose, Return to accept, Escape to cancel".to_owned()),
-            highlights: Vec::new(),
-            icon_path: None,
-        },
-        Row {
-            is_header: false,
-            title: format!("{} Cancel", mark(Choice::Cancel)),
             subtitle: None,
             highlights: Vec::new(),
             icon_path: None,
         },
-        Row {
-            is_header: false,
-            title: format!("{} Confirm", mark(Choice::Confirm)),
-            subtitle: None,
-            highlights: Vec::new(),
-            icon_path: None,
-        },
+        choice("Cancel", Emphasis::Normal),
+        choice("Confirm", Emphasis::Danger),
     ]
 }
 
@@ -1870,7 +1888,7 @@ fn build_rows(
                 continue;
             };
             rows.push(Row {
-                is_header: false,
+                emphasis: Emphasis::Normal,
                 title: snippet.name.clone(),
                 subtitle: Some(preview(&snippet.body)),
                 highlights: result.indices.clone(),
@@ -1893,7 +1911,7 @@ fn build_rows(
                 continue;
             };
             rows.push(Row {
-                is_header: false,
+                emphasis: Emphasis::Normal,
                 title: link.name.clone(),
                 subtitle: Some(link.destination.clone()),
                 highlights: result.indices.clone(),
@@ -1916,7 +1934,7 @@ fn build_rows(
                 continue;
             };
             rows.push(Row {
-                is_header: false,
+                emphasis: Emphasis::Normal,
                 title: command.title().to_owned(),
                 subtitle: Some(if command.is_destructive() {
                     "System - asks first".to_owned()
@@ -1938,7 +1956,7 @@ fn build_rows(
             continue;
         };
         rows.push(Row {
-            is_header: false,
+            emphasis: Emphasis::Normal,
             title: app.name.clone(),
             subtitle: Some(app.bundle_id.clone()),
             highlights: result.indices.clone(),
@@ -1960,7 +1978,7 @@ fn push_header(
     title: &str,
 ) {
     rows.push(Row {
-        is_header: true,
+        emphasis: Emphasis::Heading,
         title: title.to_owned(),
         subtitle: None,
         highlights: Vec::new(),

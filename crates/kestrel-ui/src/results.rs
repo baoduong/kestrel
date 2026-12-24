@@ -30,17 +30,37 @@ const TITLE_FONT_SIZE: f64 = 17.0;
 /// Headings sit above a group rather than in it, so they read as smaller.
 const HEADER_FONT_SIZE: f64 = 12.0;
 const SUBTITLE_FONT_SIZE: f64 = 13.0;
+/// A calculation's result, large enough to be the thing you came for.
+const ANSWER_FONT_SIZE: f64 = 28.0;
 /// The subtitle's own width; its right edge sits on the row's right margin.
 const SUBTITLE_WIDTH: f64 = 240.0;
 /// What the title gets: everything from the icon gutter to 12 pt short of
 /// where the subtitle begins.
 const TITLE_WIDTH: f64 = 680.0 - PADDING * 2.0 - ICON_SIZE - 12.0 - SUBTITLE_WIDTH - 12.0;
 
+/// How much weight a row carries.
+///
+/// Every row was one size and one colour, so a sum, a question about
+/// deleting things and a label on a group all read as an ordinary result.
+/// The list draws the difference; callers only say which kind it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Emphasis {
+    /// An ordinary result.
+    Normal,
+    /// A label on a group. Smaller, dimmer, and skipped by the arrow keys:
+    /// a heading you can land on is one Return does nothing useful from.
+    Heading,
+    /// A calculation's result — the reason the panel was summoned, so it is
+    /// drawn as the answer rather than as one more row.
+    Answer,
+    /// A question that must be answered before anything happens.
+    Question,
+    /// The choice that destroys something.
+    Danger,
+}
+
 pub struct Row {
-    /// A section heading rather than a result. Drawn smaller and dimmer,
-    /// and skipped by the arrow keys: a heading you can land on is one
-    /// Return does nothing useful from.
-    pub is_header: bool,
+    pub emphasis: Emphasis,
     pub title: String,
     pub subtitle: Option<String>,
     /// Grapheme positions in `title` that the query matched, from the matcher.
@@ -163,7 +183,9 @@ impl ResultList {
         self.shown = rows.len().min(VISIBLE_ROWS);
         self.indent_titles(true);
         for index in 0..VISIBLE_ROWS {
-            self.headers[index] = rows.get(index).is_some_and(|row| row.is_header);
+            self.headers[index] = rows
+                .get(index)
+                .is_some_and(|row| row.emphasis == Emphasis::Heading);
         }
         // Opening on a heading would make Return do nothing on first press.
         self.selected = (0..self.shown).find(|i| !self.headers[*i]).unwrap_or(0);
@@ -172,17 +194,19 @@ impl ResultList {
             if let Some(row) = rows.get(index) {
                 let subtitle = row.subtitle.clone().unwrap_or_default();
                 self.subtitles[index].setStringValue(&NSString::from_str(&subtitle));
-                if row.is_header {
-                    // A heading is a label on a group, not a thing to pick:
-                    // smaller, dimmer, and no icon gutter to suggest one.
-                    self.titles[index].setStringValue(&NSString::from_str(&row.title));
-                    self.titles[index].setFont(Some(&NSFont::systemFontOfSize(HEADER_FONT_SIZE)));
-                    self.icons[index].setImage(None);
-                } else {
-                    self.titles[index].setFont(Some(&NSFont::systemFontOfSize(TITLE_FONT_SIZE)));
+                let (font, colour) = style_for(row.emphasis);
+                self.titles[index].setFont(Some(&font));
+                self.titles[index].setTextColor(Some(&colour));
+
+                if row.emphasis == Emphasis::Normal {
+                    // Only an ordinary result has matched characters to
+                    // mark; every other kind is text the caller wrote.
                     let attributed = highlighted(&row.title, &row.highlights);
                     self.titles[index].setAttributedStringValue(&attributed);
                     self.icons[index].setImage(icon_for(row.icon_path.as_deref()).as_deref());
+                } else {
+                    self.titles[index].setStringValue(&NSString::from_str(&row.title));
+                    self.icons[index].setImage(None);
                 }
             } else {
                 self.subtitles[index].setStringValue(&NSString::from_str(""));
@@ -321,6 +345,19 @@ impl ResultList {
         rows * ROW_HEIGHT
     }
 
+    /// Moves the selection to a row chosen by the caller rather than by the
+    /// arrow keys.
+    ///
+    /// The confirmation gate tracks its own answer, so without this the
+    /// tint stayed on row zero while the answer moved underneath it — which
+    /// is why the gate used to draw its own radio marks.
+    pub fn select(&mut self, index: usize) {
+        if index < self.shown && !self.headers[index] {
+            self.selected = index;
+            self.paint_selection();
+        }
+    }
+
     #[must_use]
     pub fn selected(&self) -> Option<usize> {
         (self.shown > 0 && !self.headers[self.selected]).then_some(self.selected)
@@ -398,6 +435,37 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The font and colour one kind of row is drawn in.
+fn style_for(emphasis: Emphasis) -> (Retained<NSFont>, Retained<NSColor>) {
+    match emphasis {
+        Emphasis::Normal => (
+            NSFont::systemFontOfSize(TITLE_FONT_SIZE),
+            NSColor::labelColor(),
+        ),
+        Emphasis::Heading => (
+            NSFont::systemFontOfSize(HEADER_FONT_SIZE),
+            NSColor::secondaryLabelColor(),
+        ),
+        // The concept asks for tabular figures so a result that updates on
+        // every keystroke does not shuffle sideways. objc2 exports neither
+        // the monospaced-digit constructor nor the font descriptor feature
+        // that would set it, so this is the proportional face at the right
+        // size: the size is the part that makes it read as the answer.
+        Emphasis::Answer => (
+            NSFont::systemFontOfSize(ANSWER_FONT_SIZE),
+            NSColor::labelColor(),
+        ),
+        Emphasis::Question => (
+            NSFont::boldSystemFontOfSize(TITLE_FONT_SIZE),
+            NSColor::labelColor(),
+        ),
+        Emphasis::Danger => (
+            NSFont::systemFontOfSize(TITLE_FONT_SIZE),
+            NSColor::systemRedColor(),
+        ),
+    }
 }
 
 /// Builds the title with matched characters drawn in the accent colour.
