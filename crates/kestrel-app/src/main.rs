@@ -173,17 +173,10 @@ fn main() {
             eprintln!("kestrel: Accessibility granted; window management is live");
         }
 
-        if dispatch_hotkeys(&hotkeys, &mut restore, &trust, mtm) || summons.take(&instance) {
-            if surface.open {
-                surface.dismiss();
-            } else {
-                // Cheap next to the 100ms summon budget, and the only
-                // thing that makes a snippet saved a moment ago findable.
-                catalog.reload_from_store(store.as_deref());
-                expansion::set_keywords(keywords(&catalog.snippets));
-                surface.summon(mtm, &catalog, store.as_deref());
-            }
-        }
+        let summoned =
+            dispatch_hotkeys(&hotkeys, &mut restore, &trust, mtm) || summons.take(&instance);
+        let turn = Turn::plan(surface.open, surface.field.take_focus_lost(), summoned);
+        turn.apply(&mut surface, &mut catalog, store.as_deref(), mtm);
 
         if !surface.open {
             continue;
@@ -630,6 +623,72 @@ impl SummonRequests {
     }
 }
 
+/// What the hotkey does when it is pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Toggle {
+    /// The panel was closed: open it.
+    Summon,
+    /// The panel was open and key: close it and start clean next time.
+    Dismiss,
+}
+
+/// What one turn of the loop does to the panel before reading its keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Turn {
+    /// Close it because the owner clicked away, keeping the query.
+    conceal: bool,
+    /// Then act on the hotkey, if it was pressed.
+    toggle: Option<Toggle>,
+}
+
+impl Turn {
+    /// Decides the turn from whether the panel is open, whether it lost
+    /// focus since the last turn, and whether the hotkey was pressed.
+    ///
+    /// The click away is settled first. One pump can deliver both the click
+    /// and the hotkey, and deciding the toggle on a panel that is open only
+    /// because its loss has not been handled yet made the press a dismissal:
+    /// the query was wiped and a second press was needed to open it.
+    ///
+    /// A focus loss on a closed panel is one its own closing caused; there
+    /// is nothing left to conceal.
+    const fn plan(open: bool, focus_lost: bool, summoned: bool) -> Self {
+        let conceal = open && focus_lost;
+        let toggle = if !summoned {
+            None
+        } else if open && !conceal {
+            Some(Toggle::Dismiss)
+        } else {
+            Some(Toggle::Summon)
+        };
+        Self { conceal, toggle }
+    }
+
+    /// Carries the plan out: the click away first, then the hotkey.
+    fn apply(
+        self,
+        surface: &mut Surface,
+        catalog: &mut Catalog,
+        store: Option<&Store>,
+        mtm: MainThreadMarker,
+    ) {
+        if self.conceal {
+            surface.conceal();
+        }
+        match self.toggle {
+            Some(Toggle::Dismiss) => surface.dismiss(),
+            Some(Toggle::Summon) => {
+                // Cheap next to the 100ms summon budget, and the only
+                // thing that makes a snippet saved a moment ago findable.
+                catalog.reload_from_store(store);
+                expansion::set_keywords(keywords(&catalog.snippets));
+                surface.summon(mtm, catalog, store);
+            }
+            None => {}
+        }
+    }
+}
+
 /// The panel and everything whose state changes with it.
 ///
 /// These move as one: summoning clears the field and rebuilds both the rows
@@ -690,6 +749,20 @@ struct Surface {
     /// and starts another, so a poll that re-sent would restart gathering
     /// every tick and never finish.
     file_query: String,
+    /// Present when the panel was last closed by clicking somewhere else,
+    /// which is the one close that keeps what the owner typed.
+    parked: Option<Parked>,
+}
+
+/// What a click away leaves for the next summon.
+///
+/// Escape, the hotkey and a finished action all mean the owner is done, so
+/// the next summon starts clean. A click away means they looked somewhere
+/// else for a moment; wiping a half-typed query punished that.
+struct Parked {
+    /// The row that was selected, by what it says rather than where it was:
+    /// the summon re-runs the query, and the rows can come back reordered.
+    selected: Option<(String, Option<String>)>,
 }
 
 impl Surface {
@@ -715,6 +788,7 @@ impl Surface {
             selection: None,
             answer: None,
             file_query: String::new(),
+            parked: None,
         }
     }
 
@@ -724,19 +798,46 @@ impl Surface {
         // perfect, and one of them was not: clicking away left the panel
         // showing a finished translation, and Control-Space brought it
         // back instead of a fresh search.
+        //
+        // The one exception is a click away, which keeps the query: the
+        // owner looked somewhere else, they did not finish. What the query
+        // produced is still rebuilt below, so a finished translation does
+        // not come back — only what was typed does.
+        //
         // Work in flight keeps what it was started on. Re-reading would
         // replace it with whatever is selected now — nothing, usually,
         // because the owner clicked away — and Cmd-V would then paste the
         // answer somewhere other than over the text it answers.
         let busy = self.awaiting_extension.is_some() || self.held.is_some();
         let carried = busy.then(|| self.selection.clone()).flatten();
-        self.reset();
+        // Anything queued while the panel was hidden belongs to the session
+        // that ended. Opening the preferences window takes key from the
+        // panel just before it closes, and left behind, that would close
+        // the next summon the moment it opened.
+        let _ = self.field.take_commands();
+        let _ = self.field.take_focus_lost();
+        let parked = self.parked.take();
+        if parked.is_none() {
+            self.reset();
+        }
         // Read before the panel appears, and only here: this is the last
         // moment the application underneath is still the one in front.
         self.selection = carried.or_else(focus::selected_text);
         self.panel.show(mtm);
         self.open = true;
+        // `refresh` reads the query itself; a dirty flag left over would
+        // render it a second time next turn and lose the selection below.
+        let _ = self.field.take_dirty();
         self.refresh(catalog, store);
+
+        // An argument prompt is a single row; there is nothing to restore.
+        if self.awaiting.is_none()
+            && let Some(selected) = parked.and_then(|parked| parked.selected)
+            && let Some(index) = reselect(&self.result_rows, &selected)
+        {
+            self.list.select(index);
+            self.update_footer(store);
+        }
 
         // Work that outlived the last dismissal takes the panel back.
         match (self.held.take(), self.awaiting_extension.clone()) {
@@ -752,6 +853,34 @@ impl Surface {
         self.panel.hide();
         self.reset();
         self.open = false;
+    }
+
+    /// Closes the panel because the owner clicked somewhere else, keeping
+    /// what they typed for the next summon.
+    ///
+    /// Closes from every state. A confirmation or an action menu was a
+    /// question put to the owner who was here a moment ago, so both are
+    /// dropped rather than kept waiting; the query under them is kept. An
+    /// argument half typed is kept with its prompt, since that text is
+    /// exactly what the owner would otherwise have to type again.
+    ///
+    /// Focus is not handed back to anything: the panel never activated
+    /// Kestrel, and the owner's click already chose where focus goes.
+    fn conceal(&mut self) {
+        let source = match &self.menu {
+            Some((_, source)) => Some(*source),
+            None if self.gate.is_some() => None,
+            None => self.list.selected(),
+        };
+        let selected = source
+            .and_then(|index| self.result_rows.get(index))
+            .map(|row| (row.title.clone(), row.subtitle.clone()));
+
+        self.panel.hide();
+        self.open = false;
+        self.gate = None;
+        self.menu = None;
+        self.parked = Some(Parked { selected });
     }
 
     /// Returns the panel to the state a summon should find it in.
@@ -775,6 +904,7 @@ impl Surface {
         self.panel.set_footer("", &[]);
         self.file_query.clear();
         self.field.set_placeholder("Search");
+        self.parked = None;
     }
 
     /// Runs every key pressed since the last turn.
@@ -1868,6 +1998,13 @@ fn render(
     }
 
     (query, rows)
+}
+
+/// Where the row a click away left selected sits once the query has been
+/// run again, if it is still there.
+fn reselect(rows: &[Row], selected: &(String, Option<String>)) -> Option<usize> {
+    rows.iter()
+        .position(|row| row.title == selected.0 && row.subtitle == selected.1)
 }
 
 /// Applies one keystroke to an open confirmation gate, running the command
@@ -3014,5 +3151,105 @@ mod tests {
             .collect();
         assert_eq!(ids.len(), 2, "both commands should survive");
         assert_ne!(ids[0], ids[1], "they must not collapse into one id");
+    }
+
+    fn row(title: &str, subtitle: Option<&str>) -> Row {
+        Row {
+            emphasis: Emphasis::Normal,
+            title: title.to_owned(),
+            subtitle: subtitle.map(str::to_owned),
+            highlights: Vec::new(),
+            pinned: false,
+            symbol: None,
+            icon_path: None,
+        }
+    }
+
+    #[test]
+    fn a_click_away_comes_back_to_the_row_it_left_even_when_the_rows_move() {
+        // The summon after a click away runs the kept query again, and the
+        // ranking can change in between: a launch counts toward it, and a
+        // rescan can add an application. Restoring by position would put
+        // the selection on whatever moved into that slot.
+        let selected = ("Safari".to_owned(), Some("com.apple.Safari".to_owned()));
+        let rebuilt = [
+            row(
+                "Safari Technology Preview",
+                Some("com.apple.SafariTechnologyPreview"),
+            ),
+            row("Safari", Some("com.apple.Safari")),
+        ];
+        assert_eq!(reselect(&rebuilt, &selected), Some(1));
+
+        // Two rows can share a title; the subtitle is what tells them apart.
+        let same_title = [
+            row("Safari", Some("/Volumes/Old/Safari.app")),
+            row("Safari", Some("com.apple.Safari")),
+        ];
+        assert_eq!(reselect(&same_title, &selected), Some(1));
+
+        // Gone is gone: the list keeps its own first selectable row rather
+        // than landing somewhere arbitrary.
+        assert_eq!(reselect(&[row("Notes", None)], &selected), None);
+    }
+
+    /// Runs one turn's plan against what `conceal`, `dismiss` and `summon`
+    /// do to the query: concealing parks it, dismissing drops it, and a
+    /// summon shows it again only if it was parked. Returns whether the
+    /// panel ends the turn open, and whether the query survived.
+    fn after(open: bool, focus_lost: bool, summoned: bool) -> (bool, bool) {
+        let turn = Turn::plan(open, focus_lost, summoned);
+        let (mut open, mut kept) = (open, true);
+        if turn.conceal {
+            open = false;
+        }
+        match turn.toggle {
+            Some(Toggle::Dismiss) => (open, kept) = (false, false),
+            // Only a query parked this turn is in play here; one parked
+            // by an earlier turn is the same path through `summon`.
+            Some(Toggle::Summon) => (open, kept) = (true, turn.conceal),
+            None => {}
+        }
+        (open, kept)
+    }
+
+    #[test]
+    fn a_click_away_and_the_hotkey_in_one_pump_reopen_with_the_query() {
+        // One pump can deliver both. Deciding the hotkey first saw a panel
+        // still marked open, dismissed it, wiped the query, and left the
+        // owner pressing Control-Space a second time to get it back.
+        let turn = Turn::plan(true, true, true);
+        assert_eq!(
+            turn,
+            Turn {
+                conceal: true,
+                toggle: Some(Toggle::Summon),
+            }
+        );
+        assert_eq!(after(true, true, true), (true, true), "open, query kept");
+    }
+
+    #[test]
+    fn the_hotkey_and_a_click_away_keep_their_own_meanings_apart() {
+        // The hotkey on a panel that still has focus is a dismissal.
+        assert_eq!(Turn::plan(true, false, true).toggle, Some(Toggle::Dismiss));
+        assert_eq!(after(true, false, true), (false, false));
+        // A click away alone closes and keeps the query for later.
+        assert_eq!(
+            Turn::plan(true, true, false),
+            Turn {
+                conceal: true,
+                toggle: None,
+            }
+        );
+        // A loss reported by the panel's own closing is not a click away.
+        assert_eq!(
+            Turn::plan(false, true, true),
+            Turn {
+                conceal: false,
+                toggle: Some(Toggle::Summon),
+            }
+        );
+        assert_eq!(Turn::plan(false, true, false).toggle, None);
     }
 }

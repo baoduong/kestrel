@@ -51,10 +51,13 @@ define_class!(
         /// what it is for. Escape still works; this removes the need to aim
         /// at the panel first in order to use it.
         ///
-        /// The dismissal goes through the same queue as Escape rather than
-        /// hiding the window here, so the state behind the panel — a
-        /// pending confirmation, an argument half typed, a file-search
-        /// session — is cleared the one way it is cleared everywhere else.
+        /// The panel is not hidden here: the launcher's loop does that, so
+        /// the state behind the panel is settled in one place. It is not
+        /// sent as Escape either. Escape on a typed query clears the query
+        /// and stays open, which made clicking away wipe what the owner had
+        /// typed and leave the panel up and no longer key, where no further
+        /// click could close it. Clicking away always closes, and keeps the
+        /// query for the next summon.
         #[unsafe(method(resignKeyWindow))]
         fn resign_key_window(&self) {
             // SAFETY: calling through to NSWindow's own implementation,
@@ -63,10 +66,9 @@ define_class!(
                 let _: () = msg_send![super(self), resignKeyWindow];
             }
             // `dismiss` orders the window out, which resigns key as well.
-            // Pushing then would queue a dismissal for whatever the owner
-            // summons next.
+            // Noting it then would close whatever the owner summons next.
             if self.isVisible() {
-                self.ivars().shared.pending.borrow_mut().push(Command::Dismiss);
+                self.ivars().shared.note_focus_lost();
             }
         }
 

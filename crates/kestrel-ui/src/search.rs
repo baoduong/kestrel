@@ -42,6 +42,27 @@ pub struct Shared {
     pub query: RefCell<String>,
     pub pending: RefCell<Vec<Command>>,
     pub dirty: RefCell<bool>,
+    /// Set when the panel lost key status while on screen: the owner
+    /// clicked somewhere else.
+    ///
+    /// Not a `Command`. It used to be pushed as `Dismiss`, the key Escape
+    /// sends, and Escape on a typed query clears the query rather than
+    /// closing — so clicking away wiped what the owner had typed and left
+    /// the panel up, no longer key, where no later click could reach it.
+    focus_lost: std::cell::Cell<bool>,
+}
+
+impl Shared {
+    /// Records that the panel lost key status while it was visible.
+    pub fn note_focus_lost(&self) {
+        self.focus_lost.set(true);
+    }
+
+    /// Whether the panel lost key status since the last call, clearing it.
+    #[must_use]
+    pub fn take_focus_lost(&self) -> bool {
+        self.focus_lost.replace(false)
+    }
 }
 
 pub struct DelegateState {
@@ -201,6 +222,12 @@ impl QueryField {
         std::mem::take(&mut *self.shared.pending.borrow_mut())
     }
 
+    /// Whether the panel lost key status since the last call, clearing it.
+    #[must_use]
+    pub fn take_focus_lost(&self) -> bool {
+        self.shared.take_focus_lost()
+    }
+
     /// Names what the field searches, which is the only thing on screen
     /// that says which mode the panel is in.
     pub fn set_placeholder(&self, text: &str) {
@@ -220,5 +247,32 @@ impl QueryField {
         self.field.setStringValue(&NSString::from_str(""));
         self.shared.query.borrow_mut().clear();
         *self.shared.dirty.borrow_mut() = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shared;
+
+    #[test]
+    fn losing_focus_is_not_a_keystroke() {
+        // Clicking away used to arrive as Escape, and Escape on a typed
+        // query clears it instead of closing. The owner lost their text and
+        // was left with a panel that no longer took clicks.
+        let shared = Shared::default();
+        *shared.query.borrow_mut() = "saf".to_owned();
+
+        shared.note_focus_lost();
+
+        assert!(
+            shared.pending.borrow().is_empty(),
+            "a focus loss must not reach the queue Escape is read from"
+        );
+        assert_eq!(*shared.query.borrow(), "saf", "noting it keeps the query");
+        assert!(shared.take_focus_lost());
+        assert!(
+            !shared.take_focus_lost(),
+            "taken once, or the next summon would close as soon as it opens"
+        );
     }
 }
